@@ -1,0 +1,187 @@
+import { LineEdit } from "std-widgets.slint";
+
+export component IconBtn inherits Rectangle {
+    in property <image> icon;
+    in property <color> icon-color: #94a3b8;
+    in property <color> hover-icon-color: #f8fafc;
+    in property <color> hover-bg: #243044;
+    in property <bool> danger: false;
+    in property <bool> enabled: true;
+    in property <length> icon-size: 14px;
+    callback clicked();
+
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
+    background: !enabled ? transparent
+        : (ta.has-hover ? (danger ? #ef444424 : hover-bg) : transparent);
+    opacity: enabled ? 1.0 : 0.35;
+
+    Image {
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: !enabled ? #64748b
+            : (danger ? (ta.has-hover ? #fca5a5 : #f87171) : (ta.has-hover ? hover-icon-color : icon-color));
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ToolBtn inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <string> label;
+    in property <color> bg: #1a2234;
+    in property <color> hover-bg: #243044;
+    in property <color> border-col: #2b3952;
+    in property <color> text-color: #cbd5e1;
+    in property <color> icon-color: #94a3b8;
+    in property <bool> enabled: true;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: active ? #3b82f680 : border-col;
+    background: !enabled ? #111827
+        : (active ? #3b82f624 : (ta.has-hover ? hover-bg : bg));
+    opacity: enabled ? 1.0 : 0.4;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        alignment: center;
+
+        if has-icon: Rectangle {
+            width: 13px;
+            Image {
+                width: 13px;
+                height: 13px;
+                source: root.icon;
+                colorize: active ? #93c5fd : root.icon-color;
+            }
+        }
+
+        if label != "": Text {
+            text: root.label;
+            color: active ? #f8fafc : root.text-color;
+            font-size: 11px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> has-icon: false;
+    in property <color> bg: #243044;
+    in property <color> hover-bg: #334155;
+    in property <color> text-color: #f8fafc;
+    in property <bool> enabled: true;
+    in property <length> font-size: 12px;
+    callback clicked();
+
+    background: !enabled ? #161f30 : (ta.has-hover ? hover-bg : bg);
+    border-radius: 7px;
+    opacity: enabled ? 1.0 : 0.45;
+    min-height: 30px;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+
+        if has-icon: Rectangle {
+            width: 14px;
+            Image {
+                width: 14px;
+                height: 14px;
+                source: root.icon;
+                colorize: root.text-color;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: root.text-color;
+            font-size: root.font-size;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "Search...";
+    callback edited(string);
+    callback cleared();
+    callback accepted();
+
+    height: 30px;
+    background: #0b0f17;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: #243044;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 6px;
+
+        Rectangle {
+            width: 14px;
+            Image {
+                width: 13px;
+                height: 13px;
+                source: @image-url("icons/search.svg");
+                colorize: #64748b;
+            }
+        }
+
+        LineEdit {
+            horizontal-stretch: 1;
+            text <=> root.text;
+            placeholder-text: root.placeholder;
+            font-size: 11px;
+            edited(t) => { root.edited(t); }
+            accepted => { root.accepted(); }
+        }
+
+        if root.text != "": IconBtn {
+            width: 22px;
+            height: 22px;
+            icon-size: 12px;
+            icon: @image-url("icons/x.svg");
+            icon-color: #64748b;
+            clicked => {
+                root.text = "";
+                root.edited("");
+                root.cleared();
+            }
+        }
+    }
+}

@@ -5,6 +5,9 @@ use std::sync::Arc;
 use fontdue::{Font, FontSettings};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
+/// Retain up to 1,000,000 lines per session (allocated lazily as output grows).
+const SESSION_SCROLLBACK_CAPACITY: usize = 1_000_000;
+
 #[derive(Clone)]
 pub struct TerminalFont {
     font: Arc<Font>,
@@ -94,6 +97,9 @@ pub struct TerminalTabState {
     pub server_id: String,
     pub label: String,
     pub parser: vt100::Parser,
+    #[allow(dead_code)]
+    pub raw_transcript: Vec<u8>,
+    pending_esc: Vec<u8>,
     pub conn_state: TermConnState,
     pub status_message: String,
     pub cols: u16,
@@ -101,7 +107,8 @@ pub struct TerminalTabState {
     pub scroll_offset: usize,
     pub selection: Option<((u16, u16), (u16, u16))>,
     pub search_query: String,
-    pub search_matches: Vec<(usize, usize)>, // (row_from_top_of_scrollback, col)
+    /// Matches stored as (global_line_index_from_oldest_scrollback, char_col)
+    pub search_matches: Vec<(usize, usize)>,
     pub active_match_idx: usize,
     pub dirty: bool,
 }
@@ -110,12 +117,15 @@ impl TerminalTabState {
     pub fn new(server_id: String, label: String) -> Self {
         let rows = NonZeroU16::new(32).unwrap();
         let cols = NonZeroU16::new(110).unwrap();
-        let mut parser = vt100::Parser::new(rows, cols, 5000);
-        parser.process(b"\x1b[33mConnecting...\x1b[0m\r\n");
+        let mut parser = vt100::Parser::new(rows, cols, SESSION_SCROLLBACK_CAPACITY);
+        let init_msg = b"\x1b[33mConnecting...\x1b[0m\r\n";
+        parser.process(init_msg);
         Self {
             server_id,
             label,
             parser,
+            raw_transcript: init_msg.to_vec(),
+            pending_esc: Vec::new(),
             conn_state: TermConnState::Connecting,
             status_message: "Connecting...".to_string(),
             cols: 110,
@@ -129,12 +139,82 @@ impl TerminalTabState {
         }
     }
 
+    /// Process incoming SSH bytes while ensuring older terminal output is NEVER
+    /// wiped by `CSI 3 J` (erase scrollback) or primary-screen `CSI 2 J` (`clear`).
     pub fn process_bytes(&mut self, bytes: &[u8]) {
-        self.parser.process(bytes);
+        self.raw_transcript.extend_from_slice(bytes);
+
+        let mut combined = if self.pending_esc.is_empty() {
+            bytes.to_vec()
+        } else {
+            let mut v = std::mem::take(&mut self.pending_esc);
+            v.extend_from_slice(bytes);
+            v
+        };
+
+        // Hold trailing incomplete CSI sequence if it could be `\x1b[2J` or `\x1b[3J`
+        for suffix in [&b"\x1b"[..], b"\x1b[", b"\x1b[2", b"\x1b[3"] {
+            if combined.ends_with(suffix) {
+                let keep = combined.len() - suffix.len();
+                self.pending_esc = combined.split_off(keep);
+                break;
+            }
+        }
+
+        // Feed slices, stripping `\x1b[3J` and converting primary-screen `\x1b[2J`
+        // into newlines so prior lines scroll cleanly into scrollback instead of vanishing.
+        let mut i = 0;
+        let mut chunk_start = 0;
+        while i < combined.len() {
+            if i + 4 <= combined.len() && combined[i] == 0x1b && combined[i + 1] == b'[' && combined[i + 3] == b'J' {
+                if combined[i + 2] == b'3' {
+                    if i > chunk_start {
+                        self.parser.process(&combined[chunk_start..i]);
+                    }
+                    i += 4;
+                    chunk_start = i;
+                    continue;
+                } else if combined[i + 2] == b'2' {
+                    if i > chunk_start {
+                        self.parser.process(&combined[chunk_start..i]);
+                    }
+                    if !self.parser.screen().alternate_screen() {
+                        self.push_viewport_to_scrollback();
+                    } else {
+                        self.parser.process(b"\x1b[2J");
+                    }
+                    i += 4;
+                    chunk_start = i;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        if chunk_start < combined.len() {
+            self.parser.process(&combined[chunk_start..]);
+        }
+
+        let max_sb = self.parser.screen().scrollback_len();
+        if self.scroll_offset > max_sb {
+            self.scroll_offset = max_sb;
+        }
         if self.scroll_offset > 0 {
             self.parser.screen_mut().set_scrollback(self.scroll_offset);
         }
         self.dirty = true;
+    }
+
+    /// Push all currently visible primary-screen lines up into scrollback so nothing is lost.
+    fn push_viewport_to_scrollback(&mut self) {
+        let rows = self.rows as usize;
+        // Move to bottom of viewport and emit `rows` newlines, then home cursor.
+        let mut seq = Vec::with_capacity(rows * 2 + 12);
+        seq.extend_from_slice(format!("\x1b[{};1H", self.rows).as_bytes());
+        for _ in 0..rows {
+            seq.extend_from_slice(b"\r\n");
+        }
+        seq.extend_from_slice(b"\x1b[H");
+        self.parser.process(&seq);
     }
 
     pub fn resize_px(&mut self, width_px: f32, height_px: f32, font: &TerminalFont, scale: f32) -> Option<(u16, u16)> {
@@ -151,31 +231,38 @@ impl TerminalTabState {
             if let (Some(r), Some(c)) = (NonZeroU16::new(new_rows), NonZeroU16::new(new_cols)) {
                 self.parser.set_size(r, c);
             }
+            self.scroll_offset = self.parser.screen().scrollback();
             self.dirty = true;
             return Some((new_cols, new_rows));
         }
         None
     }
 
-    pub fn clear(&mut self) {
-        let rows = NonZeroU16::new(self.rows).unwrap_or(NonZeroU16::new(32).unwrap());
-        let cols = NonZeroU16::new(self.cols).unwrap_or(NonZeroU16::new(110).unwrap());
-        self.parser = vt100::Parser::new(rows, cols, 5000);
+    /// Visual clear: scrolls current viewport into scrollback so older session output NEVER vanishes.
+    pub fn clear_viewport_preserving_history(&mut self) {
+        if !self.parser.screen().alternate_screen() {
+            self.push_viewport_to_scrollback();
+        }
         self.scroll_offset = 0;
+        self.parser.screen_mut().set_scrollback(0);
         self.selection = None;
         self.dirty = true;
     }
 
+    pub fn scrollback_len(&self) -> usize {
+        self.parser.screen().scrollback_len()
+    }
+
+    pub fn jump_to_bottom(&mut self) {
+        if self.scroll_offset != 0 {
+            self.scroll_offset = 0;
+            self.parser.screen_mut().set_scrollback(0);
+            self.dirty = true;
+        }
+    }
+
     pub fn scroll_by(&mut self, delta_lines: isize) {
-        let max_sb = {
-            // Probe scrollback capacity by setting a large value then reading back
-            let scr = self.parser.screen_mut();
-            let cur = scr.scrollback();
-            scr.set_scrollback(usize::MAX);
-            let max = scr.scrollback();
-            scr.set_scrollback(cur);
-            max
-        };
+        let max_sb = self.parser.screen().scrollback_len();
         let next = if delta_lines > 0 {
             self.scroll_offset.saturating_add(delta_lines as usize).min(max_sb)
         } else {
@@ -188,6 +275,44 @@ impl TerminalTabState {
         }
     }
 
+    /// Extract all lines from oldest scrollback through the live screen as plain text.
+    pub fn export_full_text(&mut self) -> String {
+        let saved_offset = self.scroll_offset;
+        let max_sb = self.parser.screen().scrollback_len();
+        let rows = self.rows as usize;
+        let cols = self.cols;
+        let total_lines = max_sb + rows;
+        let mut lines: Vec<String> = Vec::with_capacity(total_lines);
+
+        // Read in viewport-sized pages from oldest scrollback (`offset = max_sb`) down to `0`
+        let mut cursor_top = 0usize;
+        while cursor_top < total_lines {
+            let offset = max_sb.saturating_sub(cursor_top);
+            self.parser.screen_mut().set_scrollback(offset);
+            let page_rows: Vec<String> = self
+                .parser
+                .screen()
+                .rows(0, cols)
+                .collect();
+            let skip = if cursor_top > max_sb { cursor_top - max_sb } else { 0 };
+            for r in page_rows.into_iter().skip(skip) {
+                lines.push(r.trim_end().to_string());
+                cursor_top += 1;
+                if cursor_top >= total_lines {
+                    break;
+                }
+            }
+        }
+
+        // Restore user's scroll position
+        self.parser.screen_mut().set_scrollback(saved_offset);
+
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
     pub fn update_search(&mut self, query: &str) {
         self.search_query = query.to_string();
         self.search_matches.clear();
@@ -196,37 +321,60 @@ impl TerminalTabState {
             self.dirty = true;
             return;
         }
+
+        let saved_offset = self.scroll_offset;
+        let max_sb = self.parser.screen().scrollback_len();
+        let rows = self.rows as usize;
+        let cols = self.cols;
+        let total_lines = max_sb + rows;
         let q_lower = query.to_lowercase();
-        let screen = self.parser.screen();
-        let (rows, cols) = screen.size();
-        for r in 0..rows.get() {
-            let mut line = String::with_capacity(cols.get() as usize);
-            for c in 0..cols.get() {
-                if let Some(cell) = screen.cell(r, c) {
-                    let t = cell.contents();
-                    if t.is_empty() {
-                        line.push(' ');
-                    } else {
-                        line.push_str(t);
-                    }
-                } else {
-                    line.push(' ');
+
+        let mut cursor_top = 0usize;
+        while cursor_top < total_lines {
+            let offset = max_sb.saturating_sub(cursor_top);
+            self.parser.screen_mut().set_scrollback(offset);
+            let page_rows: Vec<String> = self.parser.screen().rows(0, cols).collect();
+            let skip = if cursor_top > max_sb { cursor_top - max_sb } else { 0 };
+            for line in page_rows.into_iter().skip(skip) {
+                let lower = line.to_lowercase();
+                let mut start = 0;
+                while let Some(pos) = lower[start..].find(&q_lower) {
+                    let char_col = lower[..start + pos].chars().count();
+                    self.search_matches.push((cursor_top, char_col));
+                    start += pos + q_lower.len().max(1);
+                }
+                cursor_top += 1;
+                if cursor_top >= total_lines {
+                    break;
                 }
             }
-            let lower = line.to_lowercase();
-            let mut start = 0;
-            while let Some(pos) = lower[start..].find(&q_lower) {
-                let char_col = lower[..start + pos].chars().count();
-                self.search_matches.push((r as usize, char_col));
-                start += pos + q_lower.len().max(1);
-            }
+        }
+
+        self.parser.screen_mut().set_scrollback(saved_offset);
+        if !self.search_matches.is_empty() {
+            // Jump to the latest (most recent) match first
+            self.active_match_idx = self.search_matches.len() - 1;
+            self.scroll_to_active_match();
         }
         self.dirty = true;
+    }
+
+    fn scroll_to_active_match(&mut self) {
+        let Some(&(global_line, _)) = self.search_matches.get(self.active_match_idx) else {
+            return;
+        };
+        let max_sb = self.parser.screen().scrollback_len();
+        let rows = self.rows as usize;
+        let desired_top = global_line.saturating_sub(rows / 3);
+        let new_offset = max_sb.saturating_sub(desired_top).min(max_sb);
+        self.scroll_offset = new_offset;
+        self.parser.screen_mut().set_scrollback(new_offset);
     }
 
     pub fn search_next(&mut self) {
         if !self.search_matches.is_empty() {
             self.active_match_idx = (self.active_match_idx + 1) % self.search_matches.len();
+            self.scroll_to_active_match();
             self.dirty = true;
         }
     }
@@ -238,6 +386,7 @@ impl TerminalTabState {
             } else {
                 self.active_match_idx - 1
             };
+            self.scroll_to_active_match();
             self.dirty = true;
         }
     }
@@ -287,16 +436,18 @@ impl TerminalTabState {
         let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(width as u32, height as u32);
         let pixels = buf.make_mut_slice();
 
-        let default_bg = Rgba8Pixel::new(17, 24, 39, 255); // #111827
-        let default_fg = Rgba8Pixel::new(243, 244, 246, 255); // #f3f4f6
+        let default_bg = Rgba8Pixel::new(11, 15, 23, 255); // #0b0f17 deep obsidian
+        let default_fg = Rgba8Pixel::new(229, 231, 235, 255); // #e5e7eb
         let cursor_bg = Rgba8Pixel::new(96, 165, 250, 255); // #60a5fa
         let select_bg = Rgba8Pixel::new(55, 65, 81, 255); // #374151
-        let match_bg = Rgba8Pixel::new(55, 65, 81, 255);
+        let match_bg = Rgba8Pixel::new(71, 85, 105, 255);
         let active_match_bg = Rgba8Pixel::new(37, 99, 235, 255);
 
         pixels.fill(default_bg);
 
         let screen = self.parser.screen();
+        let max_sb = screen.scrollback_len();
+        let top_global_line = max_sb.saturating_sub(self.scroll_offset);
         let (cur_r, cur_c) = screen.cursor_position();
         let show_cursor = !screen.hide_cursor() && self.scroll_offset == 0;
         let q_len = self.search_query.chars().count();
@@ -312,6 +463,7 @@ impl TerminalTabState {
         });
 
         for r in 0..rows {
+            let global_r = top_global_line + r;
             for c in 0..cols {
                 let cell = screen.cell(r as u16, c as u16);
                 let (mut fg, mut bg, bold, underline, inverse, contents) = match cell {
@@ -342,10 +494,10 @@ impl TerminalTabState {
                     }
                 }
 
-                // Search highlight
+                // Full-scrollback search highlight
                 if q_len > 0 {
                     for (m_idx, &(mr, mc)) in self.search_matches.iter().enumerate() {
-                        if mr == r && c >= mc && c < mc + q_len {
+                        if mr == global_r && c >= mc && c < mc + q_len {
                             bg = if m_idx == self.active_match_idx {
                                 active_match_bg
                             } else {
@@ -366,7 +518,6 @@ impl TerminalTabState {
                 let x0 = c * cw;
                 let y0 = r * ch;
 
-                // Fill cell background if not default
                 if bg != default_bg {
                     for py in y0..(y0 + ch).min(height) {
                         let row_start = py * width + x0;
@@ -375,7 +526,6 @@ impl TerminalTabState {
                     }
                 }
 
-                // Draw glyph
                 if let Some(ch_val) = contents {
                     if ch_val != ' ' && !ch_val.is_control() {
                         let baseline = font.baseline;
@@ -443,7 +593,7 @@ fn vt_color_to_rgb(c: vt100::Color, default: Rgba8Pixel, is_fg: bool) -> Rgba8Pi
 
 fn ansi_256_color(idx: u8, _is_fg: bool) -> Rgba8Pixel {
     const ANSI_16: [(u8, u8, u8); 16] = [
-        (17, 24, 39),    // 0 black
+        (11, 15, 23),    // 0 black
         (239, 68, 68),   // 1 red
         (34, 197, 94),   // 2 green
         (234, 179, 8),   // 3 yellow
@@ -480,7 +630,6 @@ fn ansi_256_color(idx: u8, _is_fg: bool) -> Rgba8Pixel {
 pub fn key_event_to_bytes(text: &str, ctrl: bool, alt: bool, meta: bool) -> Option<Vec<u8>> {
     use slint::platform::Key;
 
-    // Special named keys
     let seq: Option<&[u8]> = match text.chars().next() {
         Some(ch) if ch == char::from(Key::Return) => Some(b"\r"),
         Some(ch) if ch == char::from(Key::Backspace) => Some(b"\x7f"),
@@ -514,7 +663,6 @@ pub fn key_event_to_bytes(text: &str, ctrl: bool, alt: bool, meta: bool) -> Opti
         return Some(s.to_vec());
     }
 
-    // Printable / Ctrl combinations
     if let Some(ch) = text.chars().next() {
         if ctrl {
             let lower = ch.to_ascii_lowercase();
@@ -532,7 +680,6 @@ pub fn key_event_to_bytes(text: &str, ctrl: bool, alt: bool, meta: bool) -> Opti
                 return Some(vec![0x1d]);
             }
         }
-        // Ignore macOS Cmd shortcuts (meta) from being forwarded as text
         if meta {
             return None;
         }
@@ -553,20 +700,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_processes_ansi_searches_and_renders() {
+    fn terminal_retains_all_output_past_clear_and_scrollback() {
         let mut font = TerminalFont::load(24.0);
         let mut tab = TerminalTabState::new("srv-1".into(), "Test".into());
-        tab.process_bytes(b"hello world\r\n\x1b[32mdeployed ok\x1b[0m\r\n");
 
-        tab.update_search("deployed");
+        // Emit 500 lines (well beyond 32 visible rows)
+        for idx in 1..=500 {
+            tab.process_bytes(format!("line-{idx:04} deployed ok\r\n").as_bytes());
+        }
+        // Simulate remote `clear` emitting CSI H + CSI 2 J + CSI 3 J
+        tab.process_bytes(b"\x1b[H\x1b[2J\x1b[3Jafter-clear-line\r\n");
+
+        // Older lines must still exist in scrollback & full transcript
+        assert!(tab.scrollback_len() >= 450);
+        let full = tab.export_full_text();
+        assert!(full.contains("line-0001 deployed ok"));
+        assert!(full.contains("line-0500 deployed ok"));
+        assert!(full.contains("after-clear-line"));
+
+        // Search must locate matches in old scrollback and jump there
+        tab.update_search("line-0005");
         assert_eq!(tab.search_matches.len(), 1);
+        assert!(tab.scroll_offset > 0);
+
+        // UI clear button preserves history too
+        tab.clear_viewport_preserving_history();
+        assert!(tab.export_full_text().contains("line-0001 deployed ok"));
 
         let _img = tab.render_image(&mut font);
         assert!(!tab.dirty);
-
-        // Ctrl+C maps to 0x03
         assert_eq!(key_event_to_bytes("c", true, false, false), Some(vec![0x03]));
-        // Cmd+F is ignored so UI handles search
         assert_eq!(key_event_to_bytes("f", false, false, true), None);
     }
 }

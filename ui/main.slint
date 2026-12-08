@@ -9,42 +9,18 @@ import {
     MappingStepRow
 } from "types.slint";
 import {
+    IconBtn,
+    ToolBtn,
     ActionButton,
+    SearchBox
+} from "components.slint";
+import {
     ServerFormModal,
     HostKeyModal,
     ConfirmModal,
     PromptModal,
     ImportElectronModal
 } from "modals.slint";
-
-component SmallIconBtn inherits Rectangle {
-    in property <string> label;
-    in property <color> text-color: #9ca3af;
-    in property <color> hover-text-color: #ffffff;
-    in property <color> hover-bg: #374151;
-    in property <bool> enabled: true;
-    callback clicked();
-
-    background: ta.has-hover && enabled ? hover-bg : transparent;
-    border-radius: 4px;
-    min-width: 22px;
-    height: 22px;
-    opacity: enabled ? 1.0 : 0.35;
-
-    Text {
-        text: root.label;
-        color: ta.has-hover && enabled ? hover-text-color : text-color;
-        font-size: 11px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: enabled ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-}
 
 component FilePane inherits Rectangle {
     in property <string> title;
@@ -69,59 +45,81 @@ component FilePane inherits Rectangle {
     callback sort-changed(int);
 
     border-width: 1px;
-    border-color: #374151;
-    border-radius: 8px;
-    background: #111827;
+    border-color: #243044;
+    border-radius: 10px;
+    background: #0b0f17;
     clip: true;
 
     VerticalLayout {
         // Header
         Rectangle {
-            height: 32px;
-            background: #1f2937;
+            height: 36px;
+            background: #111827;
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 6px;
+                padding-left: 12px;
+                padding-right: 8px;
                 spacing: 4px;
                 alignment: space-between;
                 Text {
                     text: root.title;
-                    color: #9ca3af;
+                    color: #94a3b8;
                     font-size: 11px;
                     font-weight: 700;
+                    letter-spacing: 0.5px;
                     vertical-alignment: center;
                 }
                 HorizontalLayout {
-                    spacing: 2px;
+                    spacing: 4px;
                     alignment: end;
                     padding-top: 5px;
                     padding-bottom: 5px;
-                    SmallIconBtn { label: "+ Folder"; min-width: 58px; clicked => { root.new-folder(); } }
-                    SmallIconBtn { label: "✎ Rename"; min-width: 62px; enabled: selected-count == 1; clicked => { root.rename-selected(); } }
-                    SmallIconBtn { label: "🗑 Del"; min-width: 48px; text-color: #f87171; hover-text-color: #fca5a5; enabled: selected-count > 0; clicked => { root.delete-selected(); } }
-                    SmallIconBtn { label: "↻"; min-width: 24px; clicked => { root.refresh(); } }
+                    ToolBtn {
+                        has-icon: true;
+                        icon: @image-url("icons/folder-plus.svg");
+                        label: "Folder";
+                        clicked => { root.new-folder(); }
+                    }
+                    ToolBtn {
+                        has-icon: true;
+                        icon: @image-url("icons/edit.svg");
+                        label: "Rename";
+                        enabled: selected-count == 1;
+                        clicked => { root.rename-selected(); }
+                    }
+                    IconBtn {
+                        icon: @image-url("icons/trash.svg");
+                        danger: true;
+                        enabled: selected-count > 0;
+                        clicked => { root.delete-selected(); }
+                    }
+                    IconBtn {
+                        icon: @image-url("icons/refresh.svg");
+                        clicked => { root.refresh(); }
+                    }
                 }
             }
         }
-        Rectangle { height: 1px; background: #374151; }
+        Rectangle { height: 1px; background: #243044; }
 
         // Path bar
         Rectangle {
-            height: 28px;
-            background: #1f2937;
+            height: 30px;
+            background: #151d2e;
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
+                padding-left: 6px;
+                padding-right: 10px;
                 spacing: 6px;
-                if current-path != "/": SmallIconBtn {
-                    label: "↑ ..";
-                    min-width: 34px;
+                if current-path != "/": IconBtn {
+                    width: 24px;
+                    height: 24px;
+                    icon-size: 13px;
+                    icon: @image-url("icons/arrow-up.svg");
                     clicked => { root.navigate-up(); }
                 }
                 Text {
                     horizontal-stretch: 1;
                     text: root.current-path;
-                    color: #e5e7eb;
+                    color: #cbd5e1;
                     font-size: 11px;
                     font-family: "Menlo";
                     overflow: elide;
@@ -129,91 +127,93 @@ component FilePane inherits Rectangle {
                 }
             }
         }
-        Rectangle { height: 1px; background: #374151; }
+        Rectangle { height: 1px; background: #243044; }
 
         // Search & sort
         Rectangle {
-            height: 36px;
-            background: #1f2937;
+            height: 40px;
+            background: #111827;
             HorizontalLayout {
-                padding: 4px;
+                padding: 5px;
                 spacing: 6px;
-                LineEdit {
+                SearchBox {
                     horizontal-stretch: 1;
                     text <=> root.search-query;
-                    placeholder-text: "Search this folder...";
-                    font-size: 11px;
+                    placeholder: "Filter folder...";
                     edited(t) => { root.search-changed(t); }
                 }
                 ComboBox {
-                    width: 112px;
+                    width: 118px;
                     model: ["Name A–Z", "Name Z–A", "Newest first", "Oldest first"];
                     current-index <=> root.sort-idx;
                     selected => { root.sort-changed(self.current-index); }
                 }
             }
         }
-        Rectangle { height: 1px; background: #374151; }
+        Rectangle { height: 1px; background: #243044; }
 
         // Table header
         Rectangle {
-            height: 26px;
-            background: #1f2937;
+            height: 28px;
+            background: #111827;
             HorizontalLayout {
                 padding-left: 6px;
-                padding-right: 8px;
+                padding-right: 10px;
                 spacing: 6px;
                 Rectangle {
-                    width: 22px;
-                    SmallIconBtn {
-                        label: "☑";
-                        width: 22px;
+                    width: 26px;
+                    IconBtn {
+                        width: 24px;
+                        height: 24px;
+                        icon-size: 13px;
+                        icon: @image-url("icons/check.svg");
+                        icon-color: #64748b;
                         clicked => { root.toggle-all(); }
                     }
                 }
-                Text { horizontal-stretch: 1; text: "Name"; color: #6b7280; font-size: 11px; font-weight: 600; vertical-alignment: center; }
-                Text { width: 64px; text: "Size"; color: #6b7280; font-size: 11px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
-                Text { width: 74px; text: "Modified"; color: #6b7280; font-size: 11px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                Text { horizontal-stretch: 1; text: "Name"; color: #64748b; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                Text { width: 68px; text: "Size"; color: #64748b; font-size: 11px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                Text { width: 78px; text: "Modified"; color: #64748b; font-size: 11px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
             }
         }
-        Rectangle { height: 1px; background: #374151; }
+        Rectangle { height: 1px; background: #243044; }
 
         // Body
         Rectangle {
             vertical-stretch: 1;
             if error-text != "": Text {
-                x: 12px;
-                y: 12px;
-                width: parent.width - 24px;
+                x: 14px;
+                y: 14px;
+                width: parent.width - 28px;
                 text: root.error-text;
-                color: #f87171;
+                color: #fca5a5;
                 font-size: 12px;
                 wrap: word-wrap;
             }
             if error-text == "" && loading: Text {
-                text: "Loading...";
-                color: #6b7280;
+                text: "Loading directory...";
+                color: #64748b;
                 font-size: 12px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
             if error-text == "" && !loading && entries.length == 0: Text {
                 text: "Empty directory";
-                color: #4b5563;
+                color: #475569;
                 font-size: 12px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
             if error-text == "" && !loading && entries.length > 0: ListView {
                 for entry[idx] in entries: Rectangle {
-                    height: 26px;
-                    background: entry.selected ? #1e3a8a66 : (row-ta.has-hover ? #1f2937 : transparent);
+                    height: 28px;
+                    background: entry.selected ? #1e3a8a66 : (row-ta.has-hover ? #151d2e : transparent);
                     HorizontalLayout {
                         padding-left: 6px;
-                        padding-right: 8px;
+                        padding-right: 10px;
                         spacing: 6px;
                         Rectangle {
-                            width: 22px;
+                            width: 26px;
                             CheckBox {
                                 checked: entry.selected;
                                 toggled => { root.entry-toggled(idx); }
@@ -226,16 +226,20 @@ component FilePane inherits Rectangle {
                                 clicked => { root.entry-clicked(idx); }
                             }
                             HorizontalLayout {
-                                spacing: 4px;
-                                Text {
-                                    text: entry.is_dir ? "📁" : "📄";
-                                    font-size: 11px;
-                                    vertical-alignment: center;
+                                spacing: 7px;
+                                Rectangle {
+                                    width: 14px;
+                                    Image {
+                                        width: 14px;
+                                        height: 14px;
+                                        source: entry.is_dir ? @image-url("icons/folder.svg") : @image-url("icons/file.svg");
+                                        colorize: entry.is_dir ? #60a5fa : #64748b;
+                                    }
                                 }
                                 Text {
                                     horizontal-stretch: 1;
                                     text: entry.name;
-                                    color: #e5e7eb;
+                                    color: #e2e8f0;
                                     font-size: 12px;
                                     overflow: elide;
                                     vertical-alignment: center;
@@ -243,36 +247,36 @@ component FilePane inherits Rectangle {
                             }
                         }
                         Text {
-                            width: 64px;
+                            width: 68px;
                             text: entry.is_dir ? "—" : entry.size_text;
-                            color: #6b7280;
+                            color: #64748b;
                             font-size: 11px;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
                         Text {
-                            width: 74px;
+                            width: 78px;
                             text: entry.mtime_text;
-                            color: #4b5563;
+                            color: #475569;
                             font-size: 11px;
                             horizontal-alignment: right;
                             vertical-alignment: center;
                         }
                     }
-                    Rectangle { y: parent.height - 1px; height: 1px; background: #1f2937; }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: #151d2e; }
                 }
             }
         }
 
         // Footer
         Rectangle {
-            height: 24px;
-            background: #1f2937;
-            Rectangle { y: 0; height: 1px; background: #374151; }
+            height: 26px;
+            background: #111827;
+            Rectangle { y: 0; height: 1px; background: #243044; }
             Text {
-                x: 8px;
+                x: 10px;
                 text: root.footer-text;
-                color: #6b7280;
+                color: #64748b;
                 font-size: 11px;
                 vertical-alignment: center;
             }
@@ -282,11 +286,11 @@ component FilePane inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Deployment Assistant";
-    min-width: 1000px;
-    min-height: 640px;
-    preferred-width: 1320px;
-    preferred-height: 820px;
-    background: #111827;
+    min-width: 1040px;
+    min-height: 660px;
+    preferred-width: 1360px;
+    preferred-height: 840px;
+    background: #0b0f17;
 
     // ── Auth / Vault State ──
     in property <bool> is-unlocked: false;
@@ -322,7 +326,7 @@ export component AppWindow inherits Window {
 
     // ── Open Tabs & Panel Switching ──
     in property <[TabData]> open-tabs;
-    in-out property <string> active-panel: "terminal"; // "terminal" | "sftp"
+    in-out property <string> active-panel: "terminal";
     callback activate-tab(string);
     callback close-tab(string);
     callback switch-panel(string);
@@ -330,16 +334,22 @@ export component AppWindow inherits Window {
     // ── Terminal State ──
     in property <image> term-image;
     in property <string> term-status-label: "Connecting...";
-    in property <int> term-conn-state: 0; // 0=connecting, 1=connected, 2=failed
+    in property <int> term-conn-state: 0;
     in-out property <bool> term-show-search: false;
     in-out property <string> term-search-query;
     in property <string> term-search-count;
+    in property <bool> term-is-scrolled: false;
+    in property <string> term-scroll-info;
+    in property <float> term-scroll-thumb-y: 0.0;
+    in property <float> term-scroll-thumb-h: 1.0;
     callback term-resized(float, float);
     callback term-key-pressed(KeyEvent);
     callback term-pointer-down(float, float);
     callback term-pointer-move(float, float);
     callback term-pointer-up(float, float);
     callback term-scroll(float);
+    callback term-jump-bottom();
+    callback term-save-log();
     callback term-clear();
     callback term-ctrl-c();
     callback term-ctrl-z();
@@ -367,10 +377,10 @@ export component AppWindow inherits Window {
     callback delete-cmd(string, bool);
     callback run-cmd-step(string);
     callback run-cmd-group(string);
-    callback move-cmd-step(string, int); // -1 up, +1 down
+    callback move-cmd-step(string, int);
 
     // ── SFTP Panel State ──
-    in property <int> sftp-status: 0; // 0=connecting, 1=connected, 2=error
+    in property <int> sftp-status: 0;
     in property <string> sftp-error;
     in property <[string]> mapping-names: ["— None —"];
     in-out property <int> active-mapping-idx: 0;
@@ -413,7 +423,7 @@ export component AppWindow inherits Window {
     in-out property <string> mstep-form-title;
     in-out property <string> mstep-label;
     in-out property <string> mstep-script;
-    in-out property <int> mstep-ctx-idx: 0; // 0=local, 1=ssh
+    in-out property <int> mstep-ctx-idx: 0;
     in-out property <bool> mstep-is-group-edit: false;
 
     callback sftp-retry();
@@ -511,23 +521,41 @@ export component AppWindow inherits Window {
     if !is-unlocked: Rectangle {
         width: 100%;
         height: 100%;
-        background: #111827;
+        background: #0b0f17;
 
         Rectangle {
-            width: 360px;
-            height: is-first-run ? 345px : 265px;
-            background: #1f2937;
+            width: 390px;
+            height: is-first-run ? 380px : 300px;
+            background: #151d2e;
             border-radius: 14px;
             border-width: 1px;
-            border-color: #374151;
+            border-color: #2b3952;
 
             VerticalLayout {
-                padding: 24px;
-                spacing: 12px;
+                padding: 26px;
+                spacing: 13px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 11px;
+                        background: #3b82f620;
+                        border-width: 1px;
+                        border-color: #3b82f644;
+                        Image {
+                            width: 22px;
+                            height: 22px;
+                            source: @image-url("icons/lock.svg");
+                            colorize: #60a5fa;
+                        }
+                    }
+                }
 
                 Text {
                     text: "Deployment Assistant";
-                    color: #ffffff;
+                    color: #f8fafc;
                     font-size: 18px;
                     font-weight: 700;
                     horizontal-alignment: center;
@@ -535,8 +563,8 @@ export component AppWindow inherits Window {
                 Text {
                     text: is-first-run
                         ? "Create a master password to encrypt your server credentials."
-                        : "Enter your master password to unlock.";
-                    color: #9ca3af;
+                        : "Enter your master password to unlock your encrypted vault.";
+                    color: #94a3b8;
                     font-size: 12px;
                     horizontal-alignment: center;
                     wrap: word-wrap;
@@ -544,7 +572,7 @@ export component AppWindow inherits Window {
 
                 LineEdit {
                     text <=> root.unlock-password;
-                    input-type: password;
+                    input-type: InputType.password;
                     placeholder-text: is-first-run ? "Create master password" : "Master password";
                     font-size: 13px;
                     accepted => {
@@ -554,7 +582,7 @@ export component AppWindow inherits Window {
 
                 if is-first-run: LineEdit {
                     text <=> root.unlock-confirm;
-                    input-type: password;
+                    input-type: InputType.password;
                     placeholder-text: "Confirm password";
                     font-size: 13px;
                     accepted => { root.unlock-submit(); }
@@ -562,21 +590,23 @@ export component AppWindow inherits Window {
 
                 if unlock-error != "": Text {
                     text: root.unlock-error;
-                    color: #f87171;
+                    color: #fca5a5;
                     font-size: 11px;
                     wrap: word-wrap;
                 }
 
                 if is-first-run: Text {
-                    text: "Remember this password — it cannot be recovered. All credentials are encrypted with Argon2id + AES-256-GCM.";
-                    color: #6b7280;
+                    text: "Remember this password — it cannot be recovered. Credentials are protected with Argon2id + AES-256-GCM.";
+                    color: #64748b;
                     font-size: 11px;
                     wrap: word-wrap;
                 }
 
                 ActionButton {
                     height: 36px;
-                    label: unlock-busy ? "Deriving key..." : (is-first-run ? "Create Password" : "Unlock");
+                    has-icon: true;
+                    icon: @image-url("icons/lock.svg");
+                    label: unlock-busy ? "Unlocking vault..." : (is-first-run ? "Create Master Password" : "Unlock Vault");
                     bg: #2563eb;
                     hover-bg: #1d4ed8;
                     enabled: !unlock-busy;
@@ -585,7 +615,7 @@ export component AppWindow inherits Window {
 
                 Text {
                     text: root.vault-path-label;
-                    color: #4b5563;
+                    color: #475569;
                     font-size: 10px;
                     horizontal-alignment: center;
                     overflow: elide;
@@ -603,96 +633,126 @@ export component AppWindow inherits Window {
 
         // ── LEFT SIDEBAR: SERVERS ──
         Rectangle {
-            width: sidebar-collapsed ? 58px : 250px;
-            background: #1f2937;
+            width: sidebar-collapsed ? 60px : 264px;
+            background: #111827;
 
             VerticalLayout {
-                // Search
-                if !sidebar-collapsed: Rectangle {
-                    height: 40px;
-                    HorizontalLayout {
-                        padding: 6px;
-                        LineEdit {
-                            text <=> root.server-search;
-                            placeholder-text: "Search servers...";
-                            font-size: 12px;
-                            edited(t) => { root.server-search-changed(t); }
-                        }
-                    }
-                }
-
-                // Toolbar
+                // Header bar
                 Rectangle {
-                    height: 30px;
+                    height: 38px;
                     HorizontalLayout {
-                        padding-left: sidebar-collapsed ? 4px : 10px;
-                        padding-right: 6px;
-                        spacing: 4px;
+                        padding-left: sidebar-collapsed ? 0px : 12px;
+                        padding-right: sidebar-collapsed ? 0px : 8px;
+                        spacing: 6px;
                         alignment: sidebar-collapsed ? center : space-between;
 
-                        if !sidebar-collapsed: Text {
-                            text: "SERVERS";
-                            color: #9ca3af;
-                            font-size: 11px;
-                            font-weight: 700;
-                            vertical-alignment: center;
+                        if !sidebar-collapsed: HorizontalLayout {
+                            spacing: 7px;
+                            Rectangle {
+                                width: 14px;
+                                Image {
+                                    width: 14px;
+                                    height: 14px;
+                                    source: @image-url("icons/server.svg");
+                                    colorize: #60a5fa;
+                                }
+                            }
+                            Text {
+                                text: "SERVERS";
+                                color: #cbd5e1;
+                                font-size: 11px;
+                                font-weight: 700;
+                                letter-spacing: 0.6px;
+                                vertical-alignment: center;
+                            }
                         }
 
                         HorizontalLayout {
                             spacing: 2px;
-                            padding-top: 4px;
-                            padding-bottom: 4px;
-                            SmallIconBtn {
-                                label: sidebar-collapsed ? "»" : "«";
-                                clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
-                            }
-                            if !sidebar-collapsed: SmallIconBtn {
-                                label: "+ Project";
-                                min-width: 56px;
-                                clicked => { root.show-new-project = !root.show-new-project; }
-                            }
-                            if !sidebar-collapsed: SmallIconBtn {
-                                label: "+ Server";
-                                text-color: #60a5fa;
-                                hover-text-color: #93c5fd;
-                                min-width: 54px;
-                                clicked => { root.open-add-server(); }
-                            }
-                            if !sidebar-collapsed: SmallIconBtn {
-                                label: "⇩";
-                                min-width: 24px;
-                                text-color: has-electron-migration ? #fbbf24 : #9ca3af;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            if !sidebar-collapsed: IconBtn {
+                                icon: @image-url("icons/download.svg");
+                                icon-color: has-electron-migration ? #fbbf24 : #94a3b8;
                                 clicked => { root.open-import-electron(); }
                             }
-                            if !sidebar-collapsed: SmallIconBtn {
-                                label: "🔒";
-                                min-width: 24px;
+                            if !sidebar-collapsed: IconBtn {
+                                icon: @image-url("icons/lock.svg");
                                 clicked => { root.lock-vault(); }
+                            }
+                            IconBtn {
+                                icon: sidebar-collapsed ? @image-url("icons/chevrons-right.svg") : @image-url("icons/chevrons-left.svg");
+                                clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
                             }
                         }
                     }
                 }
-                Rectangle { height: 1px; background: #374151; }
+                Rectangle { height: 1px; background: #243044; }
+
+                // Search + Add Buttons
+                if !sidebar-collapsed: VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+                    SearchBox {
+                        text <=> root.server-search;
+                        placeholder: "Search servers or hosts...";
+                        edited(t) => { root.server-search-changed(t); }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        ToolBtn {
+                            horizontal-stretch: 1;
+                            has-icon: true;
+                            icon: @image-url("icons/folder-plus.svg");
+                            label: "Project";
+                            clicked => { root.show-new-project = !root.show-new-project; }
+                        }
+                        ToolBtn {
+                            horizontal-stretch: 1;
+                            has-icon: true;
+                            icon: @image-url("icons/plus.svg");
+                            icon-color: #60a5fa;
+                            text-color: #93c5fd;
+                            border-col: #3b82f655;
+                            bg: #3b82f618;
+                            hover-bg: #3b82f630;
+                            label: "Server";
+                            clicked => { root.open-add-server(); }
+                        }
+                    }
+                }
 
                 if has-electron-migration && !sidebar-collapsed: Rectangle {
-                    height: 32px;
-                    background: #1e3a8a66;
+                    height: 34px;
+                    background: #1e3a8a55;
                     TouchArea {
                         mouse-cursor: pointer;
                         clicked => { root.open-import-electron(); }
                     }
-                    Text {
-                        text: "⇩ Import Servers from Electron";
-                        color: #93c5fd;
-                        font-size: 11px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        Rectangle {
+                            width: 14px;
+                            Image {
+                                width: 13px;
+                                height: 13px;
+                                source: @image-url("icons/download.svg");
+                                colorize: #93c5fd;
+                            }
+                        }
+                        Text {
+                            text: "Import Servers from Electron";
+                            color: #93c5fd;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
                     }
                 }
 
                 if import-notice != "" && !sidebar-collapsed: Rectangle {
-                    height: 30px;
+                    height: 32px;
                     background: #14532d66;
                     Text {
                         text: root.import-notice;
@@ -700,16 +760,17 @@ export component AppWindow inherits Window {
                         font-size: 11px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
 
                 // Inline New Project Form
                 if show-new-project && !sidebar-collapsed: Rectangle {
-                    height: 98px;
-                    background: #11182780;
+                    height: 102px;
+                    background: #151d2e;
                     VerticalLayout {
-                        padding: 8px;
-                        spacing: 6px;
+                        padding: 10px;
+                        spacing: 8px;
                         LineEdit {
                             text <=> root.new-project-name;
                             placeholder-text: "Project name";
@@ -740,53 +801,66 @@ export component AppWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 6px;
-                            ActionButton {
+                            ToolBtn {
                                 horizontal-stretch: 1;
-                                height: 24px;
-                                label: "Create";
+                                label: "Cancel";
+                                clicked => { root.show-new-project = false; }
+                            }
+                            ToolBtn {
+                                horizontal-stretch: 1;
+                                has-icon: true;
+                                icon: @image-url("icons/check.svg");
+                                icon-color: #ffffff;
+                                text-color: #ffffff;
                                 bg: #2563eb;
                                 hover-bg: #1d4ed8;
-                                font-size: 11px;
+                                border-col: #2563eb;
+                                label: "Create";
                                 clicked => { root.create-project(); }
-                            }
-                            ActionButton {
-                                horizontal-stretch: 1;
-                                height: 24px;
-                                label: "Cancel";
-                                font-size: 11px;
-                                clicked => { root.show-new-project = false; }
                             }
                         }
                     }
                 }
 
                 // Server List
-                if sidebar-items.length == 0 && !sidebar-collapsed: Text {
-                    text: "No servers yet — click + Server";
-                    color: #6b7280;
-                    font-size: 12px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                if sidebar-items.length == 0 && !sidebar-collapsed: VerticalLayout {
                     vertical-stretch: 1;
+                    alignment: center;
+                    spacing: 8px;
+                    padding: 20px;
+                    Text {
+                        text: "No servers yet";
+                        color: #94a3b8;
+                        font-size: 13px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Click + Server above or import your Electron vault.";
+                        color: #64748b;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
                 }
 
                 if sidebar-items.length > 0: ListView {
                     vertical-stretch: 1;
                     for item in sidebar-items: Rectangle {
                         height: sidebar-collapsed
-                            ? (item.is_header ? 6px : 48px)
-                            : (item.is_header ? 28px : 44px);
+                            ? (item.is_header ? 8px : 48px)
+                            : (item.is_header ? 30px : 48px);
 
                         // Collapsed badge mode
                         if sidebar-collapsed && !item.is_header: Rectangle {
                             width: 38px;
                             height: 38px;
-                            x: 10px;
+                            x: 11px;
                             y: 5px;
-                            border-radius: 8px;
-                            border-width: active-tab-id == item.id ? 2px : 0px;
-                            border-color: #ffffff;
-                            background: item.project_id == "" ? #4b5563 : #2563eb;
+                            border-radius: 9px;
+                            border-width: active-tab-id == item.id ? 2px : 1px;
+                            border-color: active-tab-id == item.id ? #ffffff : #243044;
+                            background: item.project_id == "" ? #334155 : #2563eb;
                             Text {
                                 text: item.label;
                                 color: #ffffff;
@@ -803,7 +877,7 @@ export component AppWindow inherits Window {
 
                         // Expanded Group Header
                         if !sidebar-collapsed && item.is_header: Rectangle {
-                            background: hdr-ta.has-hover ? #37415155 : transparent;
+                            background: hdr-ta.has-hover ? #1a2234 : transparent;
                             hdr-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { root.toggle-project-collapse(item.id); }
@@ -812,37 +886,54 @@ export component AppWindow inherits Window {
                                 padding-left: 8px;
                                 padding-right: 6px;
                                 spacing: 6px;
-                                Text {
-                                    text: item.collapsed ? "▸" : "▾";
-                                    color: #6b7280;
-                                    font-size: 11px;
-                                    vertical-alignment: center;
+                                Rectangle {
+                                    width: 14px;
+                                    Image {
+                                        width: 13px;
+                                        height: 13px;
+                                        source: item.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
+                                        colorize: #64748b;
+                                    }
                                 }
-                                Text {
-                                    text: "●";
-                                    color: item.id == "__ungrouped__" ? #6b7280 : #3b82f6;
-                                    font-size: 10px;
-                                    vertical-alignment: center;
+                                Rectangle {
+                                    width: 8px;
+                                    Rectangle {
+                                        width: 7px;
+                                        height: 7px;
+                                        y: 11px;
+                                        border-radius: 4px;
+                                        background: item.id == "__ungrouped__" ? #64748b : #3b82f6;
+                                    }
                                 }
                                 Text {
                                     horizontal-stretch: 1;
                                     text: item.label;
-                                    color: #d1d5db;
+                                    color: #cbd5e1;
                                     font-size: 12px;
                                     font-weight: 600;
                                     overflow: elide;
                                     vertical-alignment: center;
                                 }
-                                Text {
-                                    text: item.header_count;
-                                    color: #6b7280;
-                                    font-size: 11px;
-                                    vertical-alignment: center;
+                                Rectangle {
+                                    width: 22px;
+                                    height: 18px;
+                                    y: 6px;
+                                    border-radius: 9px;
+                                    background: #1a2234;
+                                    Text {
+                                        text: item.header_count;
+                                        color: #94a3b8;
+                                        font-size: 10px;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                 }
-                                if item.id != "__ungrouped__": SmallIconBtn {
-                                    label: "✕";
-                                    text-color: #f87171;
-                                    hover-text-color: #fca5a5;
+                                if item.id != "__ungrouped__": IconBtn {
+                                    y: 2px;
+                                    icon: @image-url("icons/trash.svg");
+                                    danger: true;
+                                    icon-size: 12px;
                                     clicked => { root.delete-project(item.id); }
                                 }
                             }
@@ -850,30 +941,42 @@ export component AppWindow inherits Window {
 
                         // Expanded Server Row
                         if !sidebar-collapsed && !item.is_header: Rectangle {
-                            background: active-tab-id == item.id ? #2563eb : (srv-ta.has-hover ? #374151 : transparent);
+                            background: active-tab-id == item.id ? #1d4ed844 : (srv-ta.has-hover ? #151d2e : transparent);
+                            border-width: active-tab-id == item.id ? 1px : 0px;
+                            border-color: #3b82f666;
                             srv-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => { root.select-server(item.id); }
                             }
                             HorizontalLayout {
-                                padding-left: 24px;
+                                padding-left: 22px;
                                 padding-right: 6px;
-                                spacing: 4px;
+                                spacing: 6px;
+                                Rectangle {
+                                    width: 14px;
+                                    Image {
+                                        width: 13px;
+                                        height: 13px;
+                                        source: @image-url("icons/terminal.svg");
+                                        colorize: active-tab-id == item.id ? #60a5fa : #64748b;
+                                    }
+                                }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     alignment: center;
-                                    spacing: 1px;
+                                    spacing: 2px;
                                     Text {
                                         text: item.label;
-                                        color: active-tab-id == item.id ? #ffffff : #e5e7eb;
+                                        color: active-tab-id == item.id ? #ffffff : #e2e8f0;
                                         font-size: 12px;
-                                        font-weight: 500;
+                                        font-weight: 600;
                                         overflow: elide;
                                     }
                                     Text {
                                         text: item.username + "@" + item.host + ":" + item.port;
-                                        color: active-tab-id == item.id ? #dbeafe : #9ca3af;
+                                        color: active-tab-id == item.id ? #93c5fd : #64748b;
                                         font-size: 10px;
+                                        font-family: "Menlo";
                                         overflow: elide;
                                     }
                                 }
@@ -881,19 +984,21 @@ export component AppWindow inherits Window {
                                     spacing: 1px;
                                     padding-top: 11px;
                                     padding-bottom: 11px;
-                                    SmallIconBtn {
-                                        label: copied-server-id == item.id ? "✓" : "⧉";
-                                        text-color: #d1d5db;
+                                    IconBtn {
+                                        icon: copied-server-id == item.id ? @image-url("icons/check.svg") : @image-url("icons/copy.svg");
+                                        icon-color: copied-server-id == item.id ? #4ade80 : #94a3b8;
+                                        icon-size: 13px;
                                         clicked => { root.copy-server-host(item.id); }
                                     }
-                                    SmallIconBtn {
-                                        label: "✎";
-                                        text-color: #d1d5db;
+                                    IconBtn {
+                                        icon: @image-url("icons/edit.svg");
+                                        icon-size: 13px;
                                         clicked => { root.open-edit-server(item.id); }
                                     }
-                                    SmallIconBtn {
-                                        label: "✕";
-                                        text-color: #fca5a5;
+                                    IconBtn {
+                                        icon: @image-url("icons/trash.svg");
+                                        danger: true;
+                                        icon-size: 13px;
                                         clicked => { root.delete-server(item.id); }
                                     }
                                 }
@@ -903,7 +1008,7 @@ export component AppWindow inherits Window {
                 }
             }
         }
-        Rectangle { width: 1px; background: #374151; }
+        Rectangle { width: 1px; background: #243044; }
 
         // ── CENTER MAIN AREA ──
         VerticalLayout {
@@ -911,79 +1016,90 @@ export component AppWindow inherits Window {
 
             // Open Connection Tabs Bar
             Rectangle {
-                height: 36px;
-                background: #1f2937;
+                height: 38px;
+                background: #111827;
                 HorizontalLayout {
                     if open-tabs.length == 0: Rectangle {
-                        width: 300px;
+                        width: 340px;
                         Text {
                             x: 16px;
                             text: "Select a server from the sidebar to connect";
-                            color: #6b7280;
+                            color: #64748b;
                             font-size: 12px;
                             vertical-alignment: center;
                         }
                     }
                     for tab in open-tabs: Rectangle {
-                        width: 155px;
-                        background: active-tab-id == tab.server_id ? #111827 : (tab-ta.has-hover ? #37415166 : transparent);
+                        width: 170px;
+                        background: active-tab-id == tab.server_id ? #0b0f17 : (tab-ta.has-hover ? #151d2e : transparent);
                         tab-ta := TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.activate-tab(tab.server_id); }
                         }
                         HorizontalLayout {
-                            padding-left: 10px;
+                            padding-left: 12px;
                             padding-right: 6px;
                             spacing: 6px;
+                            Rectangle {
+                                width: 14px;
+                                Image {
+                                    width: 13px;
+                                    height: 13px;
+                                    source: @image-url("icons/terminal.svg");
+                                    colorize: active-tab-id == tab.server_id ? #60a5fa : #64748b;
+                                }
+                            }
                             Text {
                                 horizontal-stretch: 1;
                                 text: tab.label;
-                                color: active-tab-id == tab.server_id ? #ffffff : #9ca3af;
+                                color: active-tab-id == tab.server_id ? #f8fafc : #94a3b8;
                                 font-size: 12px;
+                                font-weight: active-tab-id == tab.server_id ? 600 : 400;
                                 overflow: elide;
                                 vertical-alignment: center;
                             }
-                            SmallIconBtn {
-                                label: "×";
+                            IconBtn {
+                                y: 6px;
+                                width: 22px;
+                                height: 22px;
+                                icon-size: 12px;
+                                icon: @image-url("icons/x.svg");
                                 clicked => { root.close-tab(tab.server_id); }
                             }
                         }
-                        Rectangle { x: parent.width - 1px; width: 1px; background: #374151; }
+                        if active-tab-id == tab.server_id: Rectangle {
+                            y: 0;
+                            height: 2px;
+                            background: #3b82f6;
+                        }
+                        Rectangle { x: parent.width - 1px; width: 1px; background: #243044; }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                }
-            }
-            Rectangle { height: 1px; background: #374151; }
 
-            // Panel switcher (Terminal | SFTP)
-            if active-tab-id != "": Rectangle {
-                height: 32px;
-                background: #1f2937;
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-top: 4px;
-                    padding-bottom: 4px;
-                    spacing: 4px;
-                    ActionButton {
-                        width: 78px;
-                        label: "Terminal";
-                        bg: active-panel == "terminal" ? #374151 : transparent;
-                        hover-bg: #374151;
-                        text-color: active-panel == "terminal" ? #ffffff : #9ca3af;
-                        clicked => { root.switch-panel("terminal"); }
+                    // Segmented Panel Switcher in header bar when tab is active
+                    if active-tab-id != "": HorizontalLayout {
+                        padding-right: 10px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        ToolBtn {
+                            has-icon: true;
+                            icon: @image-url("icons/terminal.svg");
+                            label: "Terminal";
+                            active: active-panel == "terminal";
+                            clicked => { root.switch-panel("terminal"); }
+                        }
+                        ToolBtn {
+                            has-icon: true;
+                            icon: @image-url("icons/folder.svg");
+                            label: "SFTP";
+                            active: active-panel == "sftp";
+                            clicked => { root.switch-panel("sftp"); }
+                        }
                     }
-                    ActionButton {
-                        width: 64px;
-                        label: "SFTP";
-                        bg: active-panel == "sftp" ? #374151 : transparent;
-                        hover-bg: #374151;
-                        text-color: active-panel == "sftp" ? #ffffff : #9ca3af;
-                        clicked => { root.switch-panel("sftp"); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
                 }
             }
-            if active-tab-id != "": Rectangle { height: 1px; background: #374151; }
+            Rectangle { height: 1px; background: #243044; }
 
             // Content + Right Playbook
             HorizontalLayout {
@@ -992,13 +1108,40 @@ export component AppWindow inherits Window {
                 // Empty state
                 if active-tab-id == "": Rectangle {
                     horizontal-stretch: 1;
-                    background: #111827;
-                    Text {
-                        text: "No active connections";
-                        color: #6b7280;
-                        font-size: 14px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    background: #0b0f17;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 52px;
+                                height: 52px;
+                                border-radius: 14px;
+                                background: #151d2e;
+                                border-width: 1px;
+                                border-color: #243044;
+                                Image {
+                                    width: 24px;
+                                    height: 24px;
+                                    source: @image-url("icons/terminal.svg");
+                                    colorize: #60a5fa;
+                                }
+                            }
+                        }
+                        Text {
+                            text: "No active SSH sessions";
+                            color: #e2e8f0;
+                            font-size: 15px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Choose a server from the left sidebar to open an SSH terminal or SFTP workspace.";
+                            color: #64748b;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                        }
                     }
                 }
 
@@ -1008,8 +1151,8 @@ export component AppWindow inherits Window {
 
                     // Terminal toolbar
                     Rectangle {
-                        height: 34px;
-                        background: #1a2232;
+                        height: 38px;
+                        background: #111827;
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 10px;
@@ -1017,41 +1160,60 @@ export component AppWindow inherits Window {
                             Rectangle {
                                 width: 8px;
                                 height: 8px;
-                                y: 13px;
+                                y: 15px;
                                 border-radius: 4px;
                                 background: term-conn-state == 1 ? #22c55e : (term-conn-state == 2 ? #ef4444 : #eab308);
                             }
                             Text {
                                 text: root.term-status-label;
-                                color: #9ca3af;
+                                color: #94a3b8;
                                 font-size: 12px;
+                                font-weight: 500;
                                 vertical-alignment: center;
                             }
+
+                            if term-is-scrolled: HorizontalLayout {
+                                padding-left: 8px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 6px;
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/arrow-down.svg");
+                                    icon-color: #93c5fd;
+                                    text-color: #93c5fd;
+                                    border-col: #3b82f666;
+                                    bg: #3b82f620;
+                                    label: root.term-scroll-info;
+                                    clicked => { root.term-jump-bottom(); }
+                                }
+                            }
+
                             Rectangle { horizontal-stretch: 1; }
 
                             if term-show-search: HorizontalLayout {
                                 spacing: 4px;
-                                padding-top: 3px;
-                                padding-bottom: 3px;
+                                padding-top: 5px;
+                                padding-bottom: 5px;
                                 LineEdit {
-                                    width: 150px;
+                                    width: 165px;
                                     text <=> root.term-search-query;
-                                    placeholder-text: "Search...";
+                                    placeholder-text: "Search full session...";
                                     font-size: 11px;
                                     edited(t) => { root.term-search-changed(t); }
                                     accepted => { root.term-search-next(); }
                                 }
                                 if term-search-count != "": Text {
                                     text: root.term-search-count;
-                                    color: #9ca3af;
+                                    color: #94a3b8;
                                     font-size: 11px;
                                     vertical-alignment: center;
                                 }
-                                SmallIconBtn { label: "↑"; clicked => { root.term-search-prev(); } }
-                                SmallIconBtn { label: "↓"; clicked => { root.term-search-next(); } }
-                                SmallIconBtn {
-                                    label: "✕";
-                                    text-color: #f87171;
+                                IconBtn { icon: @image-url("icons/chevron-up.svg"); clicked => { root.term-search-prev(); } }
+                                IconBtn { icon: @image-url("icons/chevron-down.svg"); clicked => { root.term-search-next(); } }
+                                IconBtn {
+                                    icon: @image-url("icons/x.svg");
+                                    danger: true;
                                     clicked => {
                                         root.term-show-search = false;
                                         root.term-search-query = "";
@@ -1060,111 +1222,138 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            ActionButton {
-                                width: 58px;
-                                label: "🔍 Find";
-                                font-size: 11px;
-                                clicked => { root.term-show-search = !root.term-show-search; }
-                            }
-                            ActionButton {
-                                width: 54px;
-                                label: "Copy";
-                                font-size: 11px;
-                                clicked => { root.term-copy(); }
-                            }
-                            ActionButton {
-                                width: 54px;
-                                label: "Paste";
-                                font-size: 11px;
-                                enabled: term-conn-state == 1;
-                                clicked => { root.term-paste(); }
-                            }
-                            ActionButton {
-                                width: 58px;
-                                label: "Clear";
-                                font-size: 11px;
-                                clicked => { root.term-clear(); }
-                            }
-                            ActionButton {
-                                width: 62px;
-                                label: "Ctrl+C";
-                                font-size: 11px;
-                                enabled: term-conn-state == 1;
-                                clicked => { root.term-ctrl-c(); }
-                            }
-                            ActionButton {
-                                width: 62px;
-                                label: "Ctrl+Z";
-                                font-size: 11px;
-                                enabled: term-conn-state == 1;
-                                clicked => { root.term-ctrl-z(); }
+                            HorizontalLayout {
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                spacing: 5px;
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/search.svg");
+                                    label: "Find";
+                                    active: term-show-search;
+                                    clicked => { root.term-show-search = !root.term-show-search; }
+                                }
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/save.svg");
+                                    label: "Save Log";
+                                    clicked => { root.term-save-log(); }
+                                }
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/copy.svg");
+                                    label: "Copy";
+                                    clicked => { root.term-copy(); }
+                                }
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/clipboard.svg");
+                                    label: "Paste";
+                                    enabled: term-conn-state == 1;
+                                    clicked => { root.term-paste(); }
+                                }
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/eraser.svg");
+                                    label: "Clear";
+                                    clicked => { root.term-clear(); }
+                                }
+                                ToolBtn {
+                                    label: "Ctrl+C";
+                                    enabled: term-conn-state == 1;
+                                    clicked => { root.term-ctrl-c(); }
+                                }
+                                ToolBtn {
+                                    label: "Ctrl+Z";
+                                    enabled: term-conn-state == 1;
+                                    clicked => { root.term-ctrl-z(); }
+                                }
                             }
                         }
                     }
-                    Rectangle { height: 1px; background: #374151; }
+                    Rectangle { height: 1px; background: #243044; }
 
-                    // Terminal Canvas
+                    // Terminal Canvas + Proportional Scrollbar
                     term-box := Rectangle {
                         vertical-stretch: 1;
-                        background: #111827;
+                        background: #0b0f17;
                         clip: true;
 
                         changed width => {
-                            root.term-resized(self.width / 1px, self.height / 1px);
+                            root.term-resized((self.width - 10px) / 1px, self.height / 1px);
                         }
                         changed height => {
-                            root.term-resized(self.width / 1px, self.height / 1px);
+                            root.term-resized((self.width - 10px) / 1px, self.height / 1px);
                         }
 
-                        term-focus := FocusScope {
+                        HorizontalLayout {
                             width: 100%;
                             height: 100%;
 
-                            key-pressed(event) => {
-                                if event.modifiers.meta && event.text == "f" {
-                                    root.term-show-search = !root.term-show-search;
-                                    return accept;
-                                }
-                                if event.modifiers.meta && event.text == "v" {
-                                    root.term-paste();
-                                    return accept;
-                                }
-                                if event.modifiers.meta && event.text == "c" {
-                                    root.term-copy();
-                                    return accept;
-                                }
-                                root.term-key-pressed(event);
-                                accept
-                            }
-
-                            TouchArea {
-                                width: 100%;
+                            term-focus := FocusScope {
+                                horizontal-stretch: 1;
                                 height: 100%;
-                                mouse-cursor: text;
-                                pointer-event(ev) => {
-                                    if ev.kind == PointerEventKind.down {
-                                        term-focus.focus();
-                                        root.term-pointer-down(self.mouse-x / 1px, self.mouse-y / 1px);
-                                    } else if ev.kind == PointerEventKind.up {
-                                        root.term-pointer-up(self.mouse-x / 1px, self.mouse-y / 1px);
+
+                                key-pressed(event) => {
+                                    if event.modifiers.meta && event.text == "f" {
+                                        root.term-show-search = !root.term-show-search;
+                                        return accept;
                                     }
-                                }
-                                moved => {
-                                    if self.pressed {
-                                        root.term-pointer-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    if event.modifiers.meta && event.text == "v" {
+                                        root.term-paste();
+                                        return accept;
                                     }
-                                }
-                                scroll-event(ev) => {
-                                    root.term-scroll(ev.delta-y / 1px);
+                                    if event.modifiers.meta && event.text == "c" {
+                                        root.term-copy();
+                                        return accept;
+                                    }
+                                    root.term-key-pressed(event);
                                     accept
                                 }
+
+                                TouchArea {
+                                    width: 100%;
+                                    height: 100%;
+                                    mouse-cursor: text;
+                                    pointer-event(ev) => {
+                                        if ev.kind == PointerEventKind.down {
+                                            term-focus.focus();
+                                            root.term-pointer-down(self.mouse-x / 1px, self.mouse-y / 1px);
+                                        } else if ev.kind == PointerEventKind.up {
+                                            root.term-pointer-up(self.mouse-x / 1px, self.mouse-y / 1px);
+                                        }
+                                    }
+                                    moved => {
+                                        if self.pressed {
+                                            root.term-pointer-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                                        }
+                                    }
+                                    scroll-event(ev) => {
+                                        root.term-scroll(ev.delta-y / 1px);
+                                        accept
+                                    }
+                                }
+
+                                Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    source: root.term-image;
+                                    image-fit: fill;
+                                }
                             }
 
-                            Image {
-                                width: 100%;
-                                height: 100%;
-                                source: root.term-image;
-                                image-fit: fill;
+                            // Scrollbar Track
+                            Rectangle {
+                                width: 10px;
+                                background: #0f1522;
+                                Rectangle {
+                                    x: 2px;
+                                    width: 6px;
+                                    border-radius: 3px;
+                                    y: parent.height * root.term-scroll-thumb-y;
+                                    height: max(18px, parent.height * root.term-scroll-thumb-h);
+                                    background: term-is-scrolled ? #3b82f6 : #334155;
+                                }
                             }
                         }
                     }
@@ -1173,11 +1362,11 @@ export component AppWindow inherits Window {
                 // ── SFTP PANEL ──
                 if active-tab-id != "" && active-panel == "sftp": Rectangle {
                     horizontal-stretch: 1;
-                    background: #111827;
+                    background: #0b0f17;
 
                     if sftp-status == 0: Text {
                         text: "Connecting SFTP...";
-                        color: #9ca3af;
+                        color: #94a3b8;
                         font-size: 13px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -1187,12 +1376,14 @@ export component AppWindow inherits Window {
                         alignment: center;
                         spacing: 10px;
                         Text { text: "SFTP connection failed"; color: #f87171; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
-                        Text { text: root.sftp-error; color: #9ca3af; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+                        Text { text: root.sftp-error; color: #94a3b8; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
                         HorizontalLayout {
                             alignment: center;
                             ActionButton {
-                                width: 90px;
+                                width: 100px;
                                 height: 32px;
+                                has-icon: true;
+                                icon: @image-url("icons/refresh.svg");
                                 label: "Retry";
                                 bg: #2563eb;
                                 hover-bg: #1d4ed8;
@@ -1204,46 +1395,45 @@ export component AppWindow inherits Window {
                     if sftp-status == 1: VerticalLayout {
                         // Mappings bar
                         Rectangle {
-                            height: 38px;
-                            background: #1f2937;
+                            height: 40px;
+                            background: #111827;
                             HorizontalLayout {
-                                padding-left: 10px;
+                                padding-left: 12px;
                                 padding-right: 10px;
-                                padding-top: 5px;
-                                padding-bottom: 5px;
+                                padding-top: 6px;
+                                padding-bottom: 6px;
                                 spacing: 8px;
-                                Text { text: "Mapping:"; color: #9ca3af; font-size: 12px; vertical-alignment: center; }
+                                Text { text: "Mapping:"; color: #94a3b8; font-size: 12px; font-weight: 500; vertical-alignment: center; }
                                 ComboBox {
                                     horizontal-stretch: 1;
                                     model: root.mapping-names;
                                     current-index <=> root.active-mapping-idx;
                                     selected => { root.sftp-select-mapping(self.current-index); }
                                 }
-                                if has-active-mapping: SmallIconBtn {
-                                    label: "✎ Edit";
-                                    min-width: 52px;
+                                if has-active-mapping: IconBtn {
+                                    icon: @image-url("icons/edit.svg");
                                     clicked => { root.sftp-open-edit-mapping(); }
                                 }
-                                if has-active-mapping: SmallIconBtn {
-                                    label: "✕";
-                                    text-color: #f87171;
+                                if has-active-mapping: IconBtn {
+                                    icon: @image-url("icons/trash.svg");
+                                    danger: true;
                                     clicked => { root.sftp-delete-mapping(); }
                                 }
-                                ActionButton {
-                                    width: 112px;
-                                    label: "+ Save Mapping";
-                                    font-size: 11px;
-                                    bg: #374151;
-                                    text-color: #60a5fa;
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/save.svg");
+                                    icon-color: #60a5fa;
+                                    text-color: #93c5fd;
+                                    label: "Save Mapping";
                                     clicked => { root.sftp-open-new-mapping(); }
                                 }
                             }
                         }
-                        Rectangle { height: 1px; background: #374151; }
+                        Rectangle { height: 1px; background: #243044; }
 
                         if show-mapping-form: Rectangle {
-                            height: 60px;
-                            background: #1a2232;
+                            height: 62px;
+                            background: #151d2e;
                             HorizontalLayout {
                                 padding: 8px;
                                 spacing: 8px;
@@ -1258,20 +1448,23 @@ export component AppWindow inherits Window {
                                     }
                                     Text {
                                         text: (editing-mapping ? "Re-points to: " : "") + local-path + " ↔ " + remote-path;
-                                        color: #6b7280;
+                                        color: #64748b;
                                         font-size: 10px;
                                         overflow: elide;
                                     }
                                 }
-                                ActionButton {
-                                    width: 68px;
-                                    label: editing-mapping ? "Update" : "Save";
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/check.svg");
+                                    icon-color: #ffffff;
+                                    text-color: #ffffff;
                                     bg: #2563eb;
                                     hover-bg: #1d4ed8;
+                                    border-col: #2563eb;
+                                    label: editing-mapping ? "Update" : "Save";
                                     clicked => { root.sftp-save-mapping(); }
                                 }
-                                ActionButton {
-                                    width: 68px;
+                                ToolBtn {
                                     label: "Cancel";
                                     clicked => { root.show-mapping-form = false; }
                                 }
@@ -1281,8 +1474,8 @@ export component AppWindow inherits Window {
                         // Dual Pane
                         HorizontalLayout {
                             vertical-stretch: 1;
-                            padding: 8px;
-                            spacing: 6px;
+                            padding: 10px;
+                            spacing: 8px;
 
                             FilePane {
                                 horizontal-stretch: 1;
@@ -1308,28 +1501,34 @@ export component AppWindow inherits Window {
                             }
 
                             VerticalLayout {
-                                width: 92px;
+                                width: 108px;
                                 alignment: center;
                                 spacing: 8px;
                                 ActionButton {
-                                    height: 32px;
-                                    label: "Upload →";
+                                    height: 34px;
+                                    has-icon: true;
+                                    icon: @image-url("icons/upload.svg");
+                                    label: "Upload";
                                     bg: #2563eb;
                                     hover-bg: #1d4ed8;
                                     enabled: local-selected-count > 0 && !sftp-transferring;
                                     clicked => { root.sftp-upload(); }
                                 }
                                 ActionButton {
-                                    height: 32px;
-                                    label: "← Download";
+                                    height: 34px;
+                                    has-icon: true;
+                                    icon: @image-url("icons/download.svg");
+                                    label: "Download";
                                     bg: #16a34a;
                                     hover-bg: #15803d;
                                     enabled: remote-selected-count > 0 && !sftp-transferring;
                                     clicked => { root.sftp-download(); }
                                 }
                                 if sftp-transferring: ActionButton {
-                                    height: 30px;
-                                    label: "✕ Cancel";
+                                    height: 32px;
+                                    has-icon: true;
+                                    icon: @image-url("icons/x.svg");
+                                    label: "Cancel";
                                     bg: #dc2626;
                                     hover-bg: #b91c1c;
                                     clicked => { root.sftp-cancel-transfer(); }
@@ -1361,10 +1560,10 @@ export component AppWindow inherits Window {
                         }
 
                         // Local / Mapping Playbook
-                        Rectangle { height: 1px; background: #374151; }
+                        Rectangle { height: 1px; background: #243044; }
                         Rectangle {
-                            height: 28px;
-                            background: #1f2937;
+                            height: 30px;
+                            background: #111827;
                             TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {
@@ -1375,17 +1574,21 @@ export component AppWindow inherits Window {
                                 padding-left: 10px;
                                 padding-right: 10px;
                                 spacing: 8px;
-                                Text {
-                                    text: (show-mapping-playbook && has-active-mapping) ? "▾" : "▸";
-                                    color: #6b7280;
-                                    font-size: 11px;
-                                    vertical-alignment: center;
+                                Rectangle {
+                                    width: 14px;
+                                    Image {
+                                        width: 13px;
+                                        height: 13px;
+                                        source: (show-mapping-playbook && has-active-mapping) ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg");
+                                        colorize: #64748b;
+                                    }
                                 }
                                 Text {
                                     text: "LOCAL PLAYBOOK";
-                                    color: #9ca3af;
+                                    color: #94a3b8;
                                     font-size: 11px;
                                     font-weight: 700;
+                                    letter-spacing: 0.5px;
                                     vertical-alignment: center;
                                 }
                                 Text {
@@ -1393,15 +1596,17 @@ export component AppWindow inherits Window {
                                     text: has-active-mapping
                                         ? (active-mapping-label + " (" + active-mapping-local-path + ")")
                                         : "select a mapping to configure";
-                                    color: #6b7280;
+                                    color: #64748b;
                                     font-size: 11px;
                                     overflow: elide;
                                     vertical-alignment: center;
                                 }
-                                if show-mapping-playbook && has-active-mapping: SmallIconBtn {
-                                    label: "+ Group";
-                                    min-width: 58px;
-                                    text-color: #60a5fa;
+                                if show-mapping-playbook && has-active-mapping: ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/plus.svg");
+                                    icon-color: #60a5fa;
+                                    text-color: #93c5fd;
+                                    label: "Group";
                                     clicked => { root.show-new-mstep-group = !root.show-new-mstep-group; }
                                 }
                             }
@@ -1409,13 +1614,13 @@ export component AppWindow inherits Window {
 
                         if show-mapping-playbook && has-active-mapping: Rectangle {
                             height: 190px;
-                            background: #111827;
+                            background: #0b0f17;
                             VerticalLayout {
                                 if show-new-mstep-group: Rectangle {
-                                    height: 38px;
-                                    background: #1f2937;
+                                    height: 40px;
+                                    background: #151d2e;
                                     HorizontalLayout {
-                                        padding: 4px;
+                                        padding: 5px;
                                         spacing: 6px;
                                         LineEdit {
                                             horizontal-stretch: 1;
@@ -1424,19 +1629,19 @@ export component AppWindow inherits Window {
                                             font-size: 11px;
                                             accepted => { root.create-mstep-group(); }
                                         }
-                                        ActionButton {
-                                            width: 56px;
+                                        ToolBtn {
                                             label: "Add";
                                             bg: #2563eb;
-                                            font-size: 11px;
+                                            text-color: #ffffff;
+                                            border-col: #2563eb;
                                             clicked => { root.create-mstep-group(); }
                                         }
                                     }
                                 }
 
                                 if show-mstep-form: Rectangle {
-                                    height: mstep-is-group-edit ? 72px : 132px;
-                                    background: #1f2937;
+                                    height: mstep-is-group-edit ? 76px : 138px;
+                                    background: #151d2e;
                                     VerticalLayout {
                                         padding: 8px;
                                         spacing: 6px;
@@ -1450,8 +1655,8 @@ export component AppWindow inherits Window {
                                                 model: ["Local", "SSH"];
                                                 current-index <=> root.mstep-ctx-idx;
                                             }
-                                            ActionButton { width: 64px; label: "Save"; bg: #2563eb; font-size: 11px; clicked => { root.save-mstep-form(); } }
-                                            ActionButton { width: 64px; label: "Cancel"; font-size: 11px; clicked => { root.cancel-mstep-form(); } }
+                                            ToolBtn { label: "Save"; bg: #2563eb; text-color: #ffffff; border-col: #2563eb; clicked => { root.save-mstep-form(); } }
+                                            ToolBtn { label: "Cancel"; clicked => { root.cancel-mstep-form(); } }
                                             Rectangle { horizontal-stretch: 1; }
                                         }
                                     }
@@ -1459,7 +1664,7 @@ export component AppWindow inherits Window {
 
                                 if !show-mstep-form && mapping-step-rows.length == 0: Text {
                                     text: "No steps yet — click + Group to create one";
-                                    color: #4b5563;
+                                    color: #475569;
                                     font-size: 12px;
                                     horizontal-alignment: center;
                                     vertical-alignment: center;
@@ -1469,8 +1674,8 @@ export component AppWindow inherits Window {
                                 if !show-mstep-form && mapping-step-rows.length > 0: ListView {
                                     vertical-stretch: 1;
                                     for row in mapping-step-rows: Rectangle {
-                                        height: row.is_group ? 30px : 38px;
-                                        background: row.running ? #713f1244 : (ms-ta.has-hover ? #1f2937 : transparent);
+                                        height: row.is_group ? 32px : 40px;
+                                        background: row.running ? #713f1244 : (ms-ta.has-hover ? #151d2e : transparent);
                                         ms-ta := TouchArea {
                                             clicked => {
                                                 if row.is_group { root.toggle-mstep-group(row.id); }
@@ -1480,17 +1685,25 @@ export component AppWindow inherits Window {
                                             padding-left: 10px;
                                             padding-right: 8px;
                                             spacing: 6px;
-                                            Text { text: row.collapsed ? "▸" : "▾"; color: #6b7280; font-size: 11px; vertical-alignment: center; }
-                                            Text { text: row.label; color: #e5e7eb; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                            Text { text: row.step_count + " steps"; color: #6b7280; font-size: 11px; vertical-alignment: center; }
+                                            Rectangle {
+                                                width: 14px;
+                                                Image {
+                                                    width: 13px;
+                                                    height: 13px;
+                                                    source: row.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
+                                                    colorize: #64748b;
+                                                }
+                                            }
+                                            Text { text: row.label; color: #e2e8f0; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                            Text { text: row.step_count + " steps"; color: #64748b; font-size: 11px; vertical-alignment: center; }
                                             Rectangle { horizontal-stretch: 1; }
-                                            SmallIconBtn { label: "+ Step"; min-width: 48px; text-color: #60a5fa; clicked => { root.open-add-mstep(row.id); } }
-                                            if row.step_count > 0: SmallIconBtn { label: "▶ All"; min-width: 40px; text-color: #4ade80; clicked => { root.run-mstep-group(row.id); } }
-                                            SmallIconBtn { label: "✎"; clicked => { root.open-edit-mstep(row.id); } }
-                                            SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-mstep(row.id, true); } }
+                                            IconBtn { y: 3px; icon: @image-url("icons/plus.svg"); icon-color: #60a5fa; clicked => { root.open-add-mstep(row.id); } }
+                                            if row.step_count > 0: IconBtn { y: 3px; icon: @image-url("icons/play.svg"); icon-color: #4ade80; clicked => { root.run-mstep-group(row.id); } }
+                                            IconBtn { y: 3px; icon: @image-url("icons/edit.svg"); clicked => { root.open-edit-mstep(row.id); } }
+                                            IconBtn { y: 3px; icon: @image-url("icons/trash.svg"); danger: true; clicked => { root.delete-mstep(row.id, true); } }
                                         }
                                         if !row.is_group: HorizontalLayout {
-                                            padding-left: 24px;
+                                            padding-left: 26px;
                                             padding-right: 8px;
                                             spacing: 8px;
                                             VerticalLayout {
@@ -1498,7 +1711,7 @@ export component AppWindow inherits Window {
                                                 alignment: center;
                                                 HorizontalLayout {
                                                     spacing: 6px;
-                                                    Text { text: row.label; color: #d1d5db; font-size: 12px; font-weight: 500; }
+                                                    Text { text: row.label; color: #cbd5e1; font-size: 12px; font-weight: 500; }
                                                     Rectangle {
                                                         width: 38px;
                                                         height: 15px;
@@ -1513,11 +1726,11 @@ export component AppWindow inherits Window {
                                                         }
                                                     }
                                                 }
-                                                Text { text: row.script; color: #6b7280; font-size: 10px; font-family: "Menlo"; overflow: elide; }
+                                                Text { text: row.script; color: #64748b; font-size: 10px; font-family: "Menlo"; overflow: elide; }
                                             }
-                                            SmallIconBtn { label: "✎"; clicked => { root.open-edit-mstep(row.id); } }
-                                            SmallIconBtn { label: row.running ? "…" : "▶"; text-color: #4ade80; enabled: !row.running; clicked => { root.run-mstep(row.id); } }
-                                            SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-mstep(row.id, false); } }
+                                            IconBtn { y: 7px; icon: @image-url("icons/edit.svg"); clicked => { root.open-edit-mstep(row.id); } }
+                                            IconBtn { y: 7px; icon: @image-url("icons/play.svg"); icon-color: #4ade80; enabled: !row.running; clicked => { root.run-mstep(row.id); } }
+                                            IconBtn { y: 7px; icon: @image-url("icons/trash.svg"); danger: true; clicked => { root.delete-mstep(row.id, false); } }
                                         }
                                     }
                                 }
@@ -1526,19 +1739,19 @@ export component AppWindow inherits Window {
 
                         // Transfer Progress
                         if sftp-transferring: Rectangle {
-                            height: 44px;
-                            background: #1f2937;
-                            Rectangle { y: 0; height: 1px; background: #374151; }
+                            height: 46px;
+                            background: #151d2e;
+                            Rectangle { y: 0; height: 1px; background: #243044; }
                             VerticalLayout {
                                 padding: 8px;
                                 spacing: 4px;
                                 HorizontalLayout {
-                                    Text { horizontal-stretch: 1; text: root.sftp-progress-label; color: #d1d5db; font-size: 11px; overflow: elide; }
-                                    Text { text: root.sftp-progress-stats; color: #9ca3af; font-size: 11px; }
+                                    Text { horizontal-stretch: 1; text: root.sftp-progress-label; color: #e2e8f0; font-size: 11px; overflow: elide; }
+                                    Text { text: root.sftp-progress-stats; color: #94a3b8; font-size: 11px; }
                                 }
                                 Rectangle {
                                     height: 6px;
-                                    background: #374151;
+                                    background: #243044;
                                     border-radius: 3px;
                                     clip: true;
                                     Rectangle {
@@ -1552,10 +1765,10 @@ export component AppWindow inherits Window {
                         }
 
                         // Status Log
-                        Rectangle { height: 1px; background: #374151; }
+                        Rectangle { height: 1px; background: #243044; }
                         Rectangle {
-                            height: 68px;
-                            background: #1f2937;
+                            height: 70px;
+                            background: #111827;
                             ScrollView {
                                 content-height: log-txt.preferred-height + 12px;
                                 log-txt := Text {
@@ -1563,7 +1776,7 @@ export component AppWindow inherits Window {
                                     y: 6px;
                                     width: parent.width - 20px;
                                     text: sftp-log-text == "" ? "Ready" : sftp-log-text;
-                                    color: #9ca3af;
+                                    color: #94a3b8;
                                     font-size: 11px;
                                     font-family: "Menlo";
                                     wrap: word-wrap;
@@ -1574,38 +1787,45 @@ export component AppWindow inherits Window {
                 }
 
                 // ── RIGHT SIDEBAR: COMMAND PLAYBOOK ──
-                if active-tab-id != "": Rectangle { width: 1px; background: #374151; }
+                if active-tab-id != "": Rectangle { width: 1px; background: #243044; }
                 if active-tab-id != "": Rectangle {
-                    width: 260px;
-                    background: #1f2937;
+                    width: 274px;
+                    background: #111827;
 
                     VerticalLayout {
                         Rectangle {
-                            height: 34px;
+                            height: 38px;
                             HorizontalLayout {
-                                padding-left: 10px;
+                                padding-left: 12px;
                                 padding-right: 8px;
                                 alignment: space-between;
                                 Text {
                                     text: "PLAYBOOK";
-                                    color: #9ca3af;
+                                    color: #cbd5e1;
                                     font-size: 11px;
                                     font-weight: 700;
+                                    letter-spacing: 0.6px;
                                     vertical-alignment: center;
                                 }
-                                SmallIconBtn {
-                                    label: show-new-cmd-group ? "Cancel" : "+ Group";
-                                    min-width: 56px;
-                                    text-color: #60a5fa;
-                                    clicked => { root.show-new-cmd-group = !root.show-new-cmd-group; }
+                                HorizontalLayout {
+                                    padding-top: 6px;
+                                    padding-bottom: 6px;
+                                    ToolBtn {
+                                        has-icon: true;
+                                        icon: show-new-cmd-group ? @image-url("icons/x.svg") : @image-url("icons/plus.svg");
+                                        icon-color: show-new-cmd-group ? #f87171 : #60a5fa;
+                                        text-color: show-new-cmd-group ? #fca5a5 : #93c5fd;
+                                        label: show-new-cmd-group ? "Cancel" : "Group";
+                                        clicked => { root.show-new-cmd-group = !root.show-new-cmd-group; }
+                                    }
                                 }
                             }
                         }
-                        Rectangle { height: 1px; background: #374151; }
+                        Rectangle { height: 1px; background: #243044; }
 
                         if show-new-cmd-group: Rectangle {
-                            height: 40px;
-                            background: #11182766;
+                            height: 44px;
+                            background: #151d2e;
                             HorizontalLayout {
                                 padding: 6px;
                                 spacing: 6px;
@@ -1616,26 +1836,30 @@ export component AppWindow inherits Window {
                                     font-size: 11px;
                                     accepted => { root.create-cmd-group(); }
                                 }
-                                ActionButton {
-                                    width: 48px;
-                                    label: "Add";
+                                ToolBtn {
+                                    has-icon: true;
+                                    icon: @image-url("icons/check.svg");
+                                    icon-color: #ffffff;
+                                    text-color: #ffffff;
                                     bg: #2563eb;
-                                    font-size: 11px;
+                                    hover-bg: #1d4ed8;
+                                    border-col: #2563eb;
+                                    label: "Add";
                                     clicked => { root.create-cmd-group(); }
                                 }
                             }
                         }
 
                         if show-cmd-step-form: Rectangle {
-                            height: cmd-step-is-group-edit ? 105px : 180px;
-                            background: #111827;
+                            height: cmd-step-is-group-edit ? 112px : 194px;
+                            background: #151d2e;
                             VerticalLayout {
                                 padding: 10px;
-                                spacing: 6px;
+                                spacing: 7px;
                                 Text { text: root.cmd-step-form-title; color: #93c5fd; font-size: 11px; font-weight: 600; }
                                 LineEdit {
                                     text <=> root.cmd-step-label;
-                                    placeholder-text: "Name";
+                                    placeholder-text: "Step or group name";
                                     font-size: 12px;
                                 }
                                 if !cmd-step-is-group-edit: TextEdit {
@@ -1645,20 +1869,22 @@ export component AppWindow inherits Window {
                                 }
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    ActionButton {
+                                    ToolBtn {
                                         horizontal-stretch: 1;
-                                        height: 28px;
-                                        label: "Save";
-                                        bg: #2563eb;
-                                        font-size: 11px;
-                                        clicked => { root.save-cmd-form(); }
-                                    }
-                                    ActionButton {
-                                        horizontal-stretch: 1;
-                                        height: 28px;
                                         label: "Cancel";
-                                        font-size: 11px;
                                         clicked => { root.cancel-cmd-form(); }
+                                    }
+                                    ToolBtn {
+                                        horizontal-stretch: 1;
+                                        has-icon: true;
+                                        icon: @image-url("icons/check.svg");
+                                        icon-color: #ffffff;
+                                        text-color: #ffffff;
+                                        bg: #2563eb;
+                                        hover-bg: #1d4ed8;
+                                        border-col: #2563eb;
+                                        label: "Save";
+                                        clicked => { root.save-cmd-form(); }
                                     }
                                 }
                             }
@@ -1666,7 +1892,7 @@ export component AppWindow inherits Window {
 
                         if !show-cmd-step-form && playbook-rows.length == 0: Text {
                             text: "No groups yet — click + Group";
-                            color: #6b7280;
+                            color: #64748b;
                             font-size: 12px;
                             horizontal-alignment: center;
                             vertical-alignment: center;
@@ -1676,8 +1902,8 @@ export component AppWindow inherits Window {
                         if !show-cmd-step-form && playbook-rows.length > 0: ListView {
                             vertical-stretch: 1;
                             for row in playbook-rows: Rectangle {
-                                height: row.is_group ? 34px : 44px;
-                                background: cmd-ta.has-hover ? #37415155 : (row.is_group ? transparent : #11182766);
+                                height: row.is_group ? 36px : 48px;
+                                background: cmd-ta.has-hover ? #1a2234 : (row.is_group ? transparent : #0b0f1788);
                                 cmd-ta := TouchArea {
                                     clicked => {
                                         if row.is_group { root.toggle-cmd-group(row.id); }
@@ -1687,39 +1913,61 @@ export component AppWindow inherits Window {
                                     padding-left: 8px;
                                     padding-right: 6px;
                                     spacing: 4px;
-                                    Text { text: row.collapsed ? "▸" : "▾"; color: #6b7280; font-size: 11px; vertical-alignment: center; }
+                                    Rectangle {
+                                        width: 14px;
+                                        Image {
+                                            width: 13px;
+                                            height: 13px;
+                                            source: row.collapsed ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
+                                            colorize: #64748b;
+                                        }
+                                    }
                                     Text {
                                         horizontal-stretch: 1;
                                         text: row.label;
-                                        color: #e5e7eb;
+                                        color: #e2e8f0;
                                         font-size: 12px;
                                         font-weight: 600;
                                         overflow: elide;
                                         vertical-alignment: center;
                                     }
-                                    Text { text: row.step_count; color: #6b7280; font-size: 11px; vertical-alignment: center; }
-                                    SmallIconBtn { label: "＋"; text-color: #60a5fa; clicked => { root.open-add-cmd-step(row.id); } }
-                                    if row.step_count > 0: SmallIconBtn { label: "▶ All"; min-width: 38px; text-color: #4ade80; clicked => { root.run-cmd-group(row.id); } }
-                                    SmallIconBtn { label: "✎"; clicked => { root.open-edit-cmd(row.id); } }
-                                    SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-cmd(row.id, true); } }
+                                    Rectangle {
+                                        width: 20px;
+                                        height: 18px;
+                                        y: 9px;
+                                        border-radius: 9px;
+                                        background: #1a2234;
+                                        Text {
+                                            text: row.step_count;
+                                            color: #94a3b8;
+                                            font-size: 10px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    IconBtn { y: 5px; icon: @image-url("icons/plus.svg"); icon-color: #60a5fa; icon-size: 13px; clicked => { root.open-add-cmd-step(row.id); } }
+                                    if row.step_count > 0: IconBtn { y: 5px; icon: @image-url("icons/play.svg"); icon-color: #4ade80; icon-size: 13px; clicked => { root.run-cmd-group(row.id); } }
+                                    IconBtn { y: 5px; icon: @image-url("icons/edit.svg"); icon-size: 13px; clicked => { root.open-edit-cmd(row.id); } }
+                                    IconBtn { y: 5px; icon: @image-url("icons/trash.svg"); danger: true; icon-size: 13px; clicked => { root.delete-cmd(row.id, true); } }
                                 }
                                 if !row.is_group: HorizontalLayout {
                                     padding-left: 16px;
                                     padding-right: 6px;
-                                    spacing: 4px;
+                                    spacing: 3px;
                                     VerticalLayout {
                                         horizontal-stretch: 1;
                                         alignment: center;
-                                        Text { text: row.label; color: #d1d5db; font-size: 12px; font-weight: 500; overflow: elide; }
-                                        Text { text: row.script; color: #6b7280; font-size: 10px; font-family: "Menlo"; overflow: elide; }
+                                        spacing: 2px;
+                                        Text { text: row.label; color: #e2e8f0; font-size: 12px; font-weight: 500; overflow: elide; }
+                                        Text { text: row.script; color: #64748b; font-size: 10px; font-family: "Menlo"; overflow: elide; }
                                     }
-                                    if row.can_move_up: SmallIconBtn { label: "↑"; clicked => { root.move-cmd-step(row.id, -1); } }
-                                    if row.can_move_down: SmallIconBtn { label: "↓"; clicked => { root.move-cmd-step(row.id, 1); } }
-                                    SmallIconBtn { label: "✎"; clicked => { root.open-edit-cmd(row.id); } }
-                                    SmallIconBtn { label: "▶"; text-color: #4ade80; clicked => { root.run-cmd-step(row.id); } }
-                                    SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-cmd(row.id, false); } }
+                                    if row.can_move_up: IconBtn { y: 11px; width: 22px; height: 22px; icon-size: 12px; icon: @image-url("icons/chevron-up.svg"); clicked => { root.move-cmd-step(row.id, -1); } }
+                                    if row.can_move_down: IconBtn { y: 11px; width: 22px; height: 22px; icon-size: 12px; icon: @image-url("icons/chevron-down.svg"); clicked => { root.move-cmd-step(row.id, 1); } }
+                                    IconBtn { y: 11px; width: 22px; height: 22px; icon-size: 12px; icon: @image-url("icons/edit.svg"); clicked => { root.open-edit-cmd(row.id); } }
+                                    IconBtn { y: 11px; width: 22px; height: 22px; icon-size: 12px; icon: @image-url("icons/play.svg"); icon-color: #4ade80; clicked => { root.run-cmd-step(row.id); } }
+                                    IconBtn { y: 11px; width: 22px; height: 22px; icon-size: 12px; icon: @image-url("icons/trash.svg"); danger: true; clicked => { root.delete-cmd(row.id, false); } }
                                 }
-                                Rectangle { y: parent.height - 1px; height: 1px; background: #37415166; }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #24304455; }
                             }
                         }
                     }

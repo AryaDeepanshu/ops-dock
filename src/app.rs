@@ -705,7 +705,16 @@ impl AppController {
             let ctrl = ctrl.clone();
             ui.on_term_scroll(move |delta_y| {
                 let mut c = ctrl.borrow_mut();
-                let lines = if delta_y > 0.0 { 3 } else if delta_y < 0.0 { -3 } else { 0 };
+                let lines = if delta_y.abs() > 0.01 {
+                    let step = (delta_y / 12.0).round() as isize;
+                    if step == 0 {
+                        if delta_y > 0.0 { 1 } else { -1 }
+                    } else {
+                        step
+                    }
+                } else {
+                    0
+                };
                 if lines != 0 {
                     if let Some(sid) = c.active_tab_id.clone() {
                         if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
@@ -718,11 +727,46 @@ impl AppController {
         }
         {
             let ctrl = ctrl.clone();
+            ui.on_term_jump_bottom(move || {
+                let mut c = ctrl.borrow_mut();
+                if let Some(sid) = c.active_tab_id.clone() {
+                    if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                        tab.jump_to_bottom();
+                    }
+                    c.refresh_active_terminal_ui();
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_term_save_log(move || {
+                let mut c = ctrl.borrow_mut();
+                let Some(sid) = c.active_tab_id.clone() else { return };
+                let Some((label, text)) = c
+                    .open_tabs
+                    .iter_mut()
+                    .find(|t| t.server_id == sid)
+                    .map(|t| (t.label.clone(), t.export_full_text()))
+                else {
+                    return;
+                };
+                let default_name = format!("{}-session.log", label.replace(' ', "_"));
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Save Full Terminal Session Log")
+                    .set_file_name(&default_name)
+                    .save_file()
+                {
+                    let _ = std::fs::write(path, text);
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
             ui.on_term_clear(move || {
                 let mut c = ctrl.borrow_mut();
                 if let Some(sid) = c.active_tab_id.clone() {
                     if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
-                        tab.clear();
+                        tab.clear_viewport_preserving_history();
                     }
                     c.refresh_active_terminal_ui();
                 }
@@ -2175,6 +2219,26 @@ impl AppController {
             format!("{}/{}", tab.active_match_idx + 1, tab.search_matches.len())
         };
         win.set_term_search_count(search_count.into());
+
+        let max_sb = tab.scrollback_len();
+        let total_lines = (max_sb + tab.rows as usize).max(1) as f32;
+        let visible_lines = (tab.rows as f32).max(1.0);
+        let thumb_h = (visible_lines / total_lines).clamp(0.04, 1.0);
+        let top_line = max_sb.saturating_sub(tab.scroll_offset) as f32;
+        let thumb_y = ((top_line / total_lines) * (1.0 - thumb_h + (visible_lines / total_lines).min(1.0)))
+            .clamp(0.0, 1.0 - thumb_h);
+
+        win.set_term_is_scrolled(tab.scroll_offset > 0);
+        win.set_term_scroll_info(
+            if tab.scroll_offset > 0 {
+                format!("{} lines up · Jump to bottom", tab.scroll_offset)
+            } else {
+                String::new()
+            }
+            .into(),
+        );
+        win.set_term_scroll_thumb_h(thumb_h);
+        win.set_term_scroll_thumb_y(thumb_y);
 
         if tab.dirty {
             let img = tab.render_image(&mut self.term_font);

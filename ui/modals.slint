@@ -1,34 +1,5 @@
 import { LineEdit, ComboBox } from "std-widgets.slint";
-
-export component ActionButton inherits Rectangle {
-    in property <string> label;
-    in property <color> bg: #374151;
-    in property <color> hover-bg: #4b5563;
-    in property <color> text-color: #f3f4f6;
-    in property <bool> enabled: true;
-    in property <length> font-size: 12px;
-    callback clicked();
-
-    background: !enabled ? #1f2937 : (ta.has-hover ? hover-bg : bg);
-    border-radius: 6px;
-    opacity: enabled ? 1.0 : 0.45;
-    min-height: 28px;
-
-    Text {
-        text: root.label;
-        color: root.text-color;
-        font-size: root.font-size;
-        font-weight: 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-}
+import { ActionButton, ToolBtn } from "components.slint";
 
 export component ServerFormModal inherits Rectangle {
     in property <bool> is-edit: false;
@@ -38,7 +9,7 @@ export component ServerFormModal inherits Rectangle {
     in-out property <string> username;
     in-out property <[string]> project-names: ["No Project"];
     in-out property <int> selected-project-idx: 0;
-    in-out property <int> auth-type-idx: 0; // 0 = Password, 1 = Private Key Path
+    in-out property <int> auth-type-idx: 0;
     in-out property <string> secret;
     in-out property <string> error-msg;
     in property <bool> saving: false;
@@ -47,33 +18,47 @@ export component ServerFormModal inherits Rectangle {
     callback save();
     callback cancel();
 
-    background: #00000099;
-
-    // Absorb background clicks
+    background: #05080fcc;
     TouchArea { }
 
     Rectangle {
-        width: 410px;
-        height: is-edit ? 520px : 500px;
-        background: #1f2937;
+        width: 430px;
+        height: is-edit ? 536px : 514px;
+        background: #151d2e;
         border-radius: 12px;
         border-width: 1px;
-        border-color: #374151;
+        border-color: #2b3952;
 
         VerticalLayout {
-            padding: 20px;
-            spacing: 10px;
+            padding: 22px;
+            spacing: 11px;
 
-            Text {
-                text: is-edit ? "Edit Server" : "Add Server";
-                color: #ffffff;
-                font-size: 15px;
-                font-weight: 600;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: #3b82f620;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        source: @image-url("icons/server.svg");
+                        colorize: #60a5fa;
+                    }
+                }
+                Text {
+                    text: is-edit ? "Edit Server" : "Add Server";
+                    color: #f8fafc;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
 
             VerticalLayout {
                 spacing: 4px;
-                Text { text: "Label"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Label"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 LineEdit {
                     text <=> root.label;
                     placeholder-text: "My Production Server";
@@ -83,7 +68,7 @@ export component ServerFormModal inherits Rectangle {
 
             VerticalLayout {
                 spacing: 4px;
-                Text { text: "Host"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Host"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 LineEdit {
                     text <=> root.host;
                     placeholder-text: "192.168.1.1";
@@ -96,7 +81,7 @@ export component ServerFormModal inherits Rectangle {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 4px;
-                    Text { text: "Port"; color: #9ca3af; font-size: 11px; }
+                    Text { text: "Port"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                     LineEdit {
                         text <=> root.port;
                         placeholder-text: "22";
@@ -106,7 +91,7 @@ export component ServerFormModal inherits Rectangle {
                 VerticalLayout {
                     horizontal-stretch: 2;
                     spacing: 4px;
-                    Text { text: "Username"; color: #9ca3af; font-size: 11px; }
+                    Text { text: "Username"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                     LineEdit {
                         text <=> root.username;
                         placeholder-text: "ubuntu";
@@ -117,7 +102,7 @@ export component ServerFormModal inherits Rectangle {
 
             VerticalLayout {
                 spacing: 4px;
-                Text { text: "Project"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Project"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 ComboBox {
                     model: root.project-names;
                     current-index <=> root.selected-project-idx;
@@ -126,7 +111,7 @@ export component ServerFormModal inherits Rectangle {
 
             VerticalLayout {
                 spacing: 4px;
-                Text { text: "Auth Type"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Auth Type"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 ComboBox {
                     model: ["Password", "Private Key Path"];
                     current-index <=> root.auth-type-idx;
@@ -135,7 +120,7 @@ export component ServerFormModal inherits Rectangle {
 
             if auth-type-idx == 0: VerticalLayout {
                 spacing: 4px;
-                Text { text: "Password"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Password"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 LineEdit {
                     text <=> root.secret;
                     input-type: InputType.password;
@@ -146,7 +131,7 @@ export component ServerFormModal inherits Rectangle {
 
             if auth-type-idx == 1: VerticalLayout {
                 spacing: 4px;
-                Text { text: "Private Key File"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Private Key File"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 HorizontalLayout {
                     spacing: 6px;
                     LineEdit {
@@ -155,11 +140,11 @@ export component ServerFormModal inherits Rectangle {
                         placeholder-text: "/Users/you/.ssh/id_ed25519";
                         font-size: 12px;
                     }
-                    ActionButton {
-                        width: 72px;
+                    ToolBtn {
+                        height: 30px;
+                        has-icon: true;
+                        icon: @image-url("icons/folder.svg");
                         label: "Browse";
-                        bg: #4b5563;
-                        hover-bg: #6b7280;
                         clicked => { root.browse-key(); }
                     }
                 }
@@ -167,13 +152,13 @@ export component ServerFormModal inherits Rectangle {
 
             if is-edit: Text {
                 text: "Leave secret empty to keep existing credentials.";
-                color: #6b7280;
+                color: #64748b;
                 font-size: 11px;
             }
 
             if error-msg != "": Text {
                 text: root.error-msg;
-                color: #f87171;
+                color: #fca5a5;
                 font-size: 11px;
                 wrap: word-wrap;
             }
@@ -185,19 +170,21 @@ export component ServerFormModal inherits Rectangle {
                 ActionButton {
                     horizontal-stretch: 1;
                     height: 34px;
-                    label: saving ? "Saving..." : "Save";
-                    bg: #2563eb;
-                    hover-bg: #1d4ed8;
-                    enabled: !saving;
-                    clicked => { root.save(); }
+                    label: "Cancel";
+                    bg: #243044;
+                    hover-bg: #334155;
+                    clicked => { root.cancel(); }
                 }
                 ActionButton {
                     horizontal-stretch: 1;
                     height: 34px;
-                    label: "Cancel";
-                    bg: #374151;
-                    hover-bg: #4b5563;
-                    clicked => { root.cancel(); }
+                    has-icon: true;
+                    icon: @image-url("icons/check.svg");
+                    label: saving ? "Saving..." : "Save Server";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    enabled: !saving;
+                    clicked => { root.save(); }
                 }
             }
         }
@@ -211,54 +198,70 @@ export component HostKeyModal inherits Rectangle {
     callback trust-new-key();
     callback reject-key();
 
-    background: #000000b0;
+    background: #05080fd8;
     TouchArea { }
 
     Rectangle {
-        width: 460px;
-        height: 310px;
-        background: #1f2937;
+        width: 470px;
+        height: 324px;
+        background: #151d2e;
         border-radius: 12px;
         border-width: 1px;
-        border-color: #f59e0b;
+        border-color: #d97706;
 
         VerticalLayout {
-            padding: 20px;
-            spacing: 10px;
+            padding: 22px;
+            spacing: 11px;
 
-            Text {
-                text: "⚠ SSH Host Key Mismatch";
-                color: #fbbf24;
-                font-size: 15px;
-                font-weight: 700;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: #f59e0b22;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        source: @image-url("icons/alert-triangle.svg");
+                        colorize: #fbbf24;
+                    }
+                }
+                Text {
+                    text: "SSH Host Key Mismatch";
+                    color: #fbbf24;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
             }
 
             Text {
                 text: "The host key for " + root.host-port + " has changed.";
-                color: #f3f4f6;
+                color: #f8fafc;
                 font-size: 12px;
                 wrap: word-wrap;
             }
 
             Rectangle {
-                background: #111827;
-                border-radius: 6px;
+                background: #0b0f17;
+                border-radius: 8px;
                 border-width: 1px;
-                border-color: #374151;
-                height: 98px;
+                border-color: #243044;
+                height: 102px;
                 VerticalLayout {
                     padding: 10px;
                     spacing: 4px;
-                    Text { text: "Stored fingerprint:"; color: #9ca3af; font-size: 11px; }
-                    Text { text: root.stored-fp; color: #e5e7eb; font-size: 11px; font-family: "Menlo"; }
-                    Text { text: "Received fingerprint:"; color: #9ca3af; font-size: 11px; }
+                    Text { text: "Stored fingerprint:"; color: #94a3b8; font-size: 11px; }
+                    Text { text: root.stored-fp; color: #e2e8f0; font-size: 11px; font-family: "Menlo"; }
+                    Text { text: "Received fingerprint:"; color: #94a3b8; font-size: 11px; }
                     Text { text: root.received-fp; color: #fca5a5; font-size: 11px; font-family: "Menlo"; }
                 }
             }
 
             Text {
                 text: "A changed host key may indicate a MITM attack. Only proceed if you know why the key changed (e.g. server rebuilt).";
-                color: #9ca3af;
+                color: #94a3b8;
                 font-size: 11px;
                 wrap: word-wrap;
             }
@@ -271,13 +274,15 @@ export component HostKeyModal inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 34px;
                     label: "Disconnect (safe)";
-                    bg: #374151;
-                    hover-bg: #4b5563;
+                    bg: #243044;
+                    hover-bg: #334155;
                     clicked => { root.reject-key(); }
                 }
                 ActionButton {
                     horizontal-stretch: 1;
                     height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/check.svg");
                     label: "Trust New Key";
                     bg: #d97706;
                     hover-bg: #b45309;
@@ -295,30 +300,46 @@ export component ConfirmModal inherits Rectangle {
     callback confirmed();
     callback cancelled();
 
-    background: #00000099;
+    background: #05080fcc;
     TouchArea { }
 
     Rectangle {
-        width: 360px;
-        height: 165px;
-        background: #1f2937;
+        width: 380px;
+        height: 176px;
+        background: #151d2e;
         border-radius: 12px;
         border-width: 1px;
-        border-color: #374151;
+        border-color: #2b3952;
 
         VerticalLayout {
-            padding: 18px;
+            padding: 20px;
             spacing: 12px;
 
-            Text {
-                text: root.title;
-                color: #ffffff;
-                font-size: 14px;
-                font-weight: 600;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 6px;
+                    background: #ef444422;
+                    Image {
+                        width: 14px;
+                        height: 14px;
+                        source: @image-url("icons/trash.svg");
+                        colorize: #f87171;
+                    }
+                }
+                Text {
+                    text: root.title;
+                    color: #f8fafc;
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
             Text {
                 text: root.message;
-                color: #d1d5db;
+                color: #cbd5e1;
                 font-size: 12px;
                 wrap: word-wrap;
             }
@@ -329,13 +350,15 @@ export component ConfirmModal inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 32px;
                     label: "Cancel";
-                    bg: #374151;
-                    hover-bg: #4b5563;
+                    bg: #243044;
+                    hover-bg: #334155;
                     clicked => { root.cancelled(); }
                 }
                 ActionButton {
                     horizontal-stretch: 1;
                     height: 32px;
+                    has-icon: true;
+                    icon: @image-url("icons/trash.svg");
                     label: root.confirm-label;
                     bg: #dc2626;
                     hover-bg: #b91c1c;
@@ -353,24 +376,24 @@ export component PromptModal inherits Rectangle {
     callback submitted(string);
     callback cancelled();
 
-    background: #00000099;
+    background: #05080fcc;
     TouchArea { }
 
     Rectangle {
-        width: 360px;
-        height: 155px;
-        background: #1f2937;
+        width: 370px;
+        height: 162px;
+        background: #151d2e;
         border-radius: 12px;
         border-width: 1px;
-        border-color: #374151;
+        border-color: #2b3952;
 
         VerticalLayout {
-            padding: 18px;
+            padding: 20px;
             spacing: 12px;
 
             Text {
                 text: root.title;
-                color: #ffffff;
+                color: #f8fafc;
                 font-size: 14px;
                 font-weight: 600;
             }
@@ -390,14 +413,16 @@ export component PromptModal inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 32px;
                     label: "Cancel";
-                    bg: #374151;
-                    hover-bg: #4b5563;
+                    bg: #243044;
+                    hover-bg: #334155;
                     clicked => { root.cancelled(); }
                 }
                 ActionButton {
                     horizontal-stretch: 1;
                     height: 32px;
-                    label: "OK";
+                    has-icon: true;
+                    icon: @image-url("icons/check.svg");
+                    label: "Confirm";
                     bg: #2563eb;
                     hover-bg: #1d4ed8;
                     clicked => { root.submitted(root.value); }
@@ -417,38 +442,54 @@ export component ImportElectronModal inherits Rectangle {
     callback submit();
     callback cancel();
 
-    background: #00000099;
+    background: #05080fcc;
     TouchArea { }
 
     Rectangle {
-        width: 430px;
-        height: 290px;
-        background: #1f2937;
+        width: 440px;
+        height: 304px;
+        background: #151d2e;
         border-radius: 12px;
         border-width: 1px;
-        border-color: #374151;
+        border-color: #2b3952;
 
         VerticalLayout {
-            padding: 20px;
-            spacing: 10px;
+            padding: 22px;
+            spacing: 11px;
 
-            Text {
-                text: "Import Servers from Electron";
-                color: #ffffff;
-                font-size: 15px;
-                font-weight: 600;
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: #3b82f620;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        source: @image-url("icons/download.svg");
+                        colorize: #60a5fa;
+                    }
+                }
+                Text {
+                    text: "Import Servers from Electron";
+                    color: #f8fafc;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
             }
 
             Text {
-                text: "Decrypts your Electron vault export in memory and re-encrypts all server credentials into the local Argon2id + AES-256-GCM vault.";
-                color: #9ca3af;
+                text: "Decrypts your Electron vault export in memory and re-encrypts all server credentials into your local Argon2id + AES-256-GCM vault.";
+                color: #94a3b8;
                 font-size: 11px;
                 wrap: word-wrap;
             }
 
             VerticalLayout {
                 spacing: 4px;
-                Text { text: "Export File"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Export File"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 HorizontalLayout {
                     spacing: 6px;
                     LineEdit {
@@ -457,11 +498,11 @@ export component ImportElectronModal inherits Rectangle {
                         placeholder-text: "electron-migration.json";
                         font-size: 11px;
                     }
-                    ActionButton {
-                        width: 72px;
+                    ToolBtn {
+                        height: 30px;
+                        has-icon: true;
+                        icon: @image-url("icons/folder.svg");
                         label: "Browse";
-                        bg: #4b5563;
-                        hover-bg: #6b7280;
                         clicked => { root.browse-file(); }
                     }
                 }
@@ -469,7 +510,7 @@ export component ImportElectronModal inherits Rectangle {
 
             VerticalLayout {
                 spacing: 4px;
-                Text { text: "Electron Master Password"; color: #9ca3af; font-size: 11px; }
+                Text { text: "Electron Master Password"; color: #94a3b8; font-size: 11px; font-weight: 500; }
                 LineEdit {
                     text <=> root.password;
                     input-type: InputType.password;
@@ -481,7 +522,7 @@ export component ImportElectronModal inherits Rectangle {
 
             if error-msg != "": Text {
                 text: root.error-msg;
-                color: #f87171;
+                color: #fca5a5;
                 font-size: 11px;
                 wrap: word-wrap;
             }
@@ -494,14 +535,16 @@ export component ImportElectronModal inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 34px;
                     label: "Cancel";
-                    bg: #374151;
-                    hover-bg: #4b5563;
+                    bg: #243044;
+                    hover-bg: #334155;
                     enabled: !busy;
                     clicked => { root.cancel(); }
                 }
                 ActionButton {
                     horizontal-stretch: 1;
                     height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/download.svg");
                     label: busy ? "Decrypting & Importing..." : "Import Now";
                     bg: #2563eb;
                     hover-bg: #1d4ed8;
