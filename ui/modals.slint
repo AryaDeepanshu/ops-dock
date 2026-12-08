@@ -138,7 +138,7 @@ export component ServerFormModal inherits Rectangle {
                 Text { text: "Password"; color: #9ca3af; font-size: 11px; }
                 LineEdit {
                     text <=> root.secret;
-                    input-type: password;
+                    input-type: InputType.password;
                     placeholder-text: "••••••••";
                     font-size: 12px;
                 }
@@ -401,6 +401,112 @@ export component PromptModal inherits Rectangle {
                     bg: #2563eb;
                     hover-bg: #1d4ed8;
                     clicked => { root.submitted(root.value); }
+                }
+            }
+        }
+    }
+}
+
+export component ImportElectronModal inherits Rectangle {
+    in-out property <string> file-path;
+    in-out property <string> password;
+    in-out property <string> error-msg;
+    in property <bool> busy: false;
+
+    callback browse-file();
+    callback submit();
+    callback cancel();
+
+    background: #00000099;
+    TouchArea { }
+
+    Rectangle {
+        width: 430px;
+        height: 290px;
+        background: #1f2937;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #374151;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+
+            Text {
+                text: "Import Servers from Electron";
+                color: #ffffff;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            Text {
+                text: "Decrypts your Electron vault export in memory and re-encrypts all server credentials into the local Argon2id + AES-256-GCM vault.";
+                color: #9ca3af;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Export File"; color: #9ca3af; font-size: 11px; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.file-path;
+                        placeholder-text: "electron-migration.json";
+                        font-size: 11px;
+                    }
+                    ActionButton {
+                        width: 72px;
+                        label: "Browse";
+                        bg: #4b5563;
+                        hover-bg: #6b7280;
+                        clicked => { root.browse-file(); }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Electron Master Password"; color: #9ca3af; font-size: 11px; }
+                LineEdit {
+                    text <=> root.password;
+                    input-type: InputType.password;
+                    placeholder-text: "Master password used in Electron app";
+                    font-size: 12px;
+                    accepted => { root.submit(); }
+                }
+            }
+
+            if error-msg != "": Text {
+                text: root.error-msg;
+                color: #f87171;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Cancel";
+                    bg: #374151;
+                    hover-bg: #4b5563;
+                    enabled: !busy;
+                    clicked => { root.cancel(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: busy ? "Decrypting & Importing..." : "Import Now";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    enabled: !busy;
+                    clicked => { root.submit(); }
                 }
             }
         }

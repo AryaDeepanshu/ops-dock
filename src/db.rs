@@ -894,6 +894,161 @@ impl VaultDb {
         .map_err(|e| format!("Failed to log transfer: {e}"))?;
         Ok(())
     }
+
+    // ── Electron Vault Import ────────────────────────────────────────────────
+
+    pub fn import_project(
+        &self,
+        id: &str,
+        name: &str,
+        color: &str,
+        created_at: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let n = conn
+            .execute(
+                "INSERT OR IGNORE INTO projects (id, name, color, created_at) VALUES (?1, ?2, ?3, ?4)",
+                params![id, name, color, created_at],
+            )
+            .map_err(|e| format!("Failed to import project: {e}"))?;
+        Ok(n > 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_server(
+        &self,
+        id: &str,
+        label: &str,
+        host: &str,
+        port: u16,
+        username: &str,
+        auth_type: AuthType,
+        secret: &str,
+        project_id: Option<&str>,
+        created_at: &str,
+        updated_at: &str,
+    ) -> Result<bool, String> {
+        let aad = format!("server:{id}");
+        let enc = {
+            let crypto = self.crypto.lock().map_err(|_| "Crypto lock poisoned".to_string())?;
+            crypto.encrypt_string(secret, aad.as_bytes())?
+        };
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let n = conn
+            .execute(
+                "INSERT OR IGNORE INTO servers (id, label, host, port, username, auth_type, secret_nonce, secret_enc, project_id, jump_host_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, NULL, ?10, ?11)",
+                params![
+                    id,
+                    label,
+                    host,
+                    port as i64,
+                    username,
+                    auth_type.as_str(),
+                    enc.nonce,
+                    enc.ciphertext,
+                    project_id,
+                    created_at,
+                    updated_at,
+                ],
+            )
+            .map_err(|e| format!("Failed to import server: {e}"))?;
+        Ok(n > 0)
+    }
+
+    pub fn set_server_jump_host(&self, id: &str, jump_host_id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.execute(
+            "UPDATE servers SET jump_host_id = ?1 WHERE id = ?2",
+            params![jump_host_id, id],
+        )
+        .map_err(|e| format!("Failed to set jump host: {e}"))?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_command(
+        &self,
+        id: &str,
+        server_id: &str,
+        parent_id: Option<&str>,
+        label: &str,
+        script: &str,
+        run_on_connect: bool,
+        run_order: Option<i64>,
+        created_at: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let n = conn
+            .execute(
+                "INSERT OR IGNORE INTO commands (id, server_id, parent_id, label, script, run_on_connect, run_order, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    id,
+                    server_id,
+                    parent_id,
+                    label,
+                    script,
+                    if run_on_connect { 1 } else { 0 },
+                    run_order,
+                    created_at,
+                ],
+            )
+            .map_err(|e| format!("Failed to import command: {e}"))?;
+        Ok(n > 0)
+    }
+
+    pub fn import_sftp_mapping(
+        &self,
+        id: &str,
+        server_id: &str,
+        label: &str,
+        local_path: &str,
+        remote_path: &str,
+        created_at: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let n = conn
+            .execute(
+                "INSERT OR IGNORE INTO sftp_mappings (id, server_id, label, local_path, remote_path, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, server_id, label, local_path, remote_path, created_at],
+            )
+            .map_err(|e| format!("Failed to import mapping: {e}"))?;
+        Ok(n > 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn import_mapping_step(
+        &self,
+        id: &str,
+        mapping_id: &str,
+        parent_id: Option<&str>,
+        label: &str,
+        script: &str,
+        exec_context: ExecContext,
+        run_order: Option<i64>,
+        created_at: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let n = conn
+            .execute(
+                "INSERT OR IGNORE INTO mapping_steps (id, mapping_id, parent_id, label, script, exec_context, run_order, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    id,
+                    mapping_id,
+                    parent_id,
+                    label,
+                    script,
+                    exec_context.as_str(),
+                    run_order,
+                    created_at,
+                ],
+            )
+            .map_err(|e| format!("Failed to import mapping step: {e}"))?;
+        Ok(n > 0)
+    }
 }
 
 fn hex_encode(bytes: &[u8]) -> String {

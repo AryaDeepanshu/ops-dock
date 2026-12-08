@@ -33,6 +33,10 @@ dirs = "5"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+scrypt = { version = "0.12", default-features = false }
+pbkdf2 = { version = "0.13", features = ["sha2", "hmac"] }
+sha2 = "0.11"
 arboard = "3.4"
 
 [build-dependencies]

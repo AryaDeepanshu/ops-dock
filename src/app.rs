@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::db::VaultDb;
+use crate::importer::{default_migration_file, import_electron_dump, ImportSummary};
 use crate::models::{
     AuthType, CommandItem, ExecContext, FileEntry, MappingStep, Project, Server, ServerInput,
     SftpMapping, TransferProgress,
@@ -150,6 +151,7 @@ impl SftpTabState {
 
 enum AsyncEvent {
     UnlockDone(Result<(), String>),
+    ImportDone(Result<ImportSummary, String>),
     MappingStepLog {
         server_id: String,
         log: String,
@@ -1092,6 +1094,83 @@ impl AppController {
                 if let Some(action) = c.pending_prompt.take() {
                     c.execute_prompt(action, val.to_string());
                 }
+            });
+        }
+
+        // ── Import from Electron Modal ──
+        {
+            let ctrl = ctrl.clone();
+            ui.on_open_import_electron(move || {
+                let c = ctrl.borrow();
+                let Some(win) = c.ui.upgrade() else { return };
+                let default_path = default_migration_file(&c.db)
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                win.set_imp_file_path(default_path.into());
+                win.set_imp_password("".into());
+                win.set_imp_error("".into());
+                win.set_imp_busy(false);
+                win.set_show_import_modal(true);
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_imp_browse_file(move || {
+                let c = ctrl.borrow();
+                let Some(win) = c.ui.upgrade() else { return };
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Select Electron Vault Export JSON")
+                    .add_filter("JSON", &["json"])
+                    .pick_file()
+                {
+                    win.set_imp_file_path(path.to_string_lossy().to_string().into());
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_imp_cancel(move || {
+                let c = ctrl.borrow();
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_imp_password("".into());
+                    win.set_imp_error("".into());
+                    win.set_show_import_modal(false);
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_imp_submit(move || {
+                let (win, db, rt, tx) = {
+                    let c = ctrl.borrow();
+                    let Some(win) = c.ui.upgrade() else { return };
+                    (win, c.db.clone(), c.rt.clone(), c.async_tx.clone())
+                };
+                let file_path = win.get_imp_file_path().to_string();
+                let pw = win.get_imp_password().to_string();
+                if file_path.trim().is_empty() {
+                    win.set_imp_error("Please select the Electron export JSON file".into());
+                    return;
+                }
+                if pw.is_empty() {
+                    win.set_imp_error("Electron master password is required".into());
+                    return;
+                }
+                win.set_imp_error("".into());
+                win.set_imp_busy(true);
+
+                let pb = PathBuf::from(file_path.trim());
+                rt.spawn(async move {
+                    let res = match tokio::task::spawn_blocking(move || {
+                        import_electron_dump(&db, &pb, &pw)
+                    })
+                    .await
+                    {
+                        Ok(r) => r,
+                        Err(e) => Err(format!("Import task failed: {e}")),
+                    };
+                    let _ = tx.send(AsyncEvent::ImportDone(res));
+                });
             });
         }
     }
@@ -2172,9 +2251,54 @@ impl AppController {
                             win.set_is_first_run(false);
                             win.set_is_unlocked(true);
                             self.reload_sidebar();
+                            if let Some(mig_path) = default_migration_file(&self.db) {
+                                win.set_has_electron_migration(true);
+                                if self.servers.is_empty() {
+                                    win.set_imp_file_path(mig_path.to_string_lossy().to_string().into());
+                                    win.set_imp_password("".into());
+                                    win.set_imp_error("".into());
+                                    win.set_imp_busy(false);
+                                    win.set_show_import_modal(true);
+                                }
+                            } else {
+                                win.set_has_electron_migration(false);
+                            }
                         }
                         Err(msg) => {
                             win.set_unlock_error(msg.into());
+                        }
+                    }
+                }
+            }
+            AsyncEvent::ImportDone(res) => {
+                if let Some(win) = self.ui.upgrade() {
+                    win.set_imp_busy(false);
+                    match res {
+                        Ok(summary) => {
+                            win.set_imp_password("".into());
+                            win.set_imp_error("".into());
+                            win.set_show_import_modal(false);
+                            win.set_has_electron_migration(default_migration_file(&self.db).is_some());
+                            win.set_import_notice(
+                                format!(
+                                    "✓ Imported {} servers, {} projects, {} commands",
+                                    summary.servers, summary.projects, summary.commands
+                                )
+                                .into(),
+                            );
+                            self.reload_sidebar();
+
+                            let ui_w = self.ui.clone();
+                            let t = Timer::default();
+                            t.start(TimerMode::SingleShot, Duration::from_secs(6), move || {
+                                if let Some(w) = ui_w.upgrade() {
+                                    w.set_import_notice("".into());
+                                }
+                            });
+                            std::mem::forget(t);
+                        }
+                        Err(msg) => {
+                            win.set_imp_error(msg.into());
                         }
                     }
                 }

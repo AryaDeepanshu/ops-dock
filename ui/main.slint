@@ -13,7 +13,8 @@ import {
     ServerFormModal,
     HostKeyModal,
     ConfirmModal,
-    PromptModal
+    PromptModal,
+    ImportElectronModal
 } from "modals.slint";
 
 component SmallIconBtn inherits Rectangle {
@@ -492,6 +493,18 @@ export component AppWindow inherits Window {
     callback prompt-submitted(string);
     callback prompt-cancelled();
 
+    in-out property <bool> has-electron-migration: false;
+    in-out property <bool> show-import-modal: false;
+    in-out property <string> imp-file-path;
+    in-out property <string> imp-password;
+    in-out property <string> imp-error;
+    in-out property <bool> imp-busy: false;
+    in-out property <string> import-notice;
+    callback open-import-electron();
+    callback imp-browse-file();
+    callback imp-submit();
+    callback imp-cancel();
+
     // ════════════════════════════════════════════════════════════════════════
     // LOCK / FIRST-RUN SCREEN
     // ════════════════════════════════════════════════════════════════════════
@@ -646,6 +659,12 @@ export component AppWindow inherits Window {
                                 clicked => { root.open-add-server(); }
                             }
                             if !sidebar-collapsed: SmallIconBtn {
+                                label: "⇩";
+                                min-width: 24px;
+                                text-color: has-electron-migration ? #fbbf24 : #9ca3af;
+                                clicked => { root.open-import-electron(); }
+                            }
+                            if !sidebar-collapsed: SmallIconBtn {
                                 label: "🔒";
                                 min-width: 24px;
                                 clicked => { root.lock-vault(); }
@@ -654,6 +673,35 @@ export component AppWindow inherits Window {
                     }
                 }
                 Rectangle { height: 1px; background: #374151; }
+
+                if has-electron-migration && !sidebar-collapsed: Rectangle {
+                    height: 32px;
+                    background: #1e3a8a66;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-import-electron(); }
+                    }
+                    Text {
+                        text: "⇩ Import Servers from Electron";
+                        color: #93c5fd;
+                        font-size: 11px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if import-notice != "" && !sidebar-collapsed: Rectangle {
+                    height: 30px;
+                    background: #14532d66;
+                    Text {
+                        text: root.import-notice;
+                        color: #86efac;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
 
                 // Inline New Project Form
                 if show-new-project && !sidebar-collapsed: Rectangle {
@@ -1730,5 +1778,17 @@ export component AppWindow inherits Window {
         value <=> root.prompt-value;
         submitted(v) => { root.prompt-submitted(v); }
         cancelled => { root.prompt-cancelled(); }
+    }
+
+    if show-import-modal: ImportElectronModal {
+        width: 100%;
+        height: 100%;
+        file-path <=> root.imp-file-path;
+        password <=> root.imp-password;
+        error-msg <=> root.imp-error;
+        busy: root.imp-busy;
+        browse-file => { root.imp-browse-file(); }
+        submit => { root.imp-submit(); }
+        cancel => { root.imp-cancel(); }
     }
 }
