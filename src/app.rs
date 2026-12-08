@@ -2279,13 +2279,20 @@ impl AppController {
                             win.set_imp_error("".into());
                             win.set_show_import_modal(false);
                             win.set_has_electron_migration(default_migration_file(&self.db).is_some());
-                            win.set_import_notice(
+                            let notice = if summary.undecryptable_servers.is_empty() {
                                 format!(
                                     "✓ Imported {} servers, {} projects, {} commands",
                                     summary.servers, summary.projects, summary.commands
                                 )
-                                .into(),
-                            );
+                            } else {
+                                format!(
+                                    "✓ Imported {} servers ({} need password: {})",
+                                    summary.servers,
+                                    summary.undecryptable_servers.len(),
+                                    summary.undecryptable_servers.join(", ")
+                                )
+                            };
+                            win.set_import_notice(notice.into());
                             self.reload_sidebar();
 
                             let ui_w = self.ui.clone();

@@ -25,6 +25,7 @@ pub struct ImportSummary {
     pub commands: usize,
     pub mappings: usize,
     pub fingerprints: usize,
+    pub undecryptable_servers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -245,22 +246,31 @@ pub fn import_electron_dump(
     let check_tag = hex_decode(&check.tag)?;
 
     let e_key = derive_electron_key(electron_password, &salt, &algo)?;
-    let check_plain = decrypt_electron_gcm(&e_key, &check_iv, &check_data, &check_tag)?;
+    let check_plain = decrypt_electron_gcm(&e_key, &check_iv, &check_data, &check_tag)
+        .map_err(|_| "Incorrect Electron master password (key verification failed)".to_string())?;
     if check_plain.as_slice() != ELECTRON_CHECK_PLAINTEXT {
-        return Err("Incorrect Electron master password".to_string());
+        return Err("Incorrect Electron master password (verification mismatch)".to_string());
     }
 
-    // Decrypt all server secrets into memory first so partial failures abort cleanly
+    // Decrypt all server secrets; if an old server row was encrypted under a prior
+    // Electron vault key, preserve the server profile with an empty secret so the user
+    // can re-enter it rather than aborting the entire import.
     let mut decrypted_servers = Vec::with_capacity(dump.servers.len());
+    let mut undecryptable_servers = Vec::new();
     for srv in &dump.servers {
         let iv = hex_decode(&srv.secret_iv)?;
         let data = hex_decode(&srv.secret_enc)?;
         let tag = hex_decode(&srv.secret_tag)?;
-        let plain_bytes = decrypt_electron_gcm(&e_key, &iv, &data, &tag)?;
-        let secret = Zeroizing::new(
-            String::from_utf8(plain_bytes.to_vec())
-                .map_err(|_| format!("Server '{}' secret is not valid UTF-8", srv.label))?,
-        );
+        let secret = match decrypt_electron_gcm(&e_key, &iv, &data, &tag) {
+            Ok(plain_bytes) => Zeroizing::new(
+                String::from_utf8(plain_bytes.to_vec())
+                    .map_err(|_| format!("Server '{}' secret is not valid UTF-8", srv.label))?,
+            ),
+            Err(_) => {
+                undecryptable_servers.push(srv.label.clone());
+                Zeroizing::new(String::new())
+            }
+        };
         let auth_type = AuthType::from_str(&srv.auth_type)?;
         decrypted_servers.push((srv, auth_type, secret));
     }
@@ -271,6 +281,7 @@ pub fn import_electron_dump(
         commands: 0,
         mappings: 0,
         fingerprints: 0,
+        undecryptable_servers,
     };
 
     for p in &dump.projects {
@@ -396,6 +407,21 @@ mod tests {
 
     fn hex_encode(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn node_scrypt_and_pbkdf2_match_rust() {
+        let salt = [0x42u8; 32];
+        let k_scrypt = derive_electron_key("old-electron-pw", &salt, "scrypt").unwrap();
+        assert_eq!(
+            hex_encode(k_scrypt.as_ref()),
+            "8103b7e3fbdfa2c8eed3f09015d70e3165d582ff116637f3a021f4bf1392e5ae"
+        );
+        let k_pbkdf2 = derive_electron_key("old-electron-pw", &salt, "pbkdf2").unwrap();
+        assert_eq!(
+            hex_encode(k_pbkdf2.as_ref()),
+            "c75a90ef465711de859ca50bea57716ee2efa2b8395362976f406916d0f6795c"
+        );
     }
 
     #[test]
