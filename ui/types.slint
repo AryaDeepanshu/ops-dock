@@ -1,0 +1,63 @@
+export struct ProjectData {
+    id: string,
+    name: string,
+    color: string,
+}
+
+export struct ServerData {
+    id: string,
+    label: string,
+    host: string,
+    port: int,
+    username: string,
+    auth_type: string,
+    project_id: string,
+    project_color: string,
+    is_header: bool,
+    header_count: int,
+    collapsed: bool,
+}
+
+export struct TabData {
+    server_id: string,
+    label: string,
+}
+
+export struct CommandRow {
+    id: string,
+    parent_id: string,
+    is_group: bool,
+    label: string,
+    script: string,
+    step_count: int,
+    collapsed: bool,
+    can_move_up: bool,
+    can_move_down: bool,
+}
+
+export struct FileEntryData {
+    name: string,
+    is_dir: bool,
+    size_text: string,
+    mtime_text: string,
+    selected: bool,
+}
+
+export struct MappingData {
+    id: string,
+    label: string,
+    local_path: string,
+    remote_path: string,
+}
+
+export struct MappingStepRow {
+    id: string,
+    parent_id: string,
+    is_group: bool,
+    label: string,
+    script: string,
+    exec_context: string,
+    step_count: int,
+    collapsed: bool,
+    running: bool,
+}

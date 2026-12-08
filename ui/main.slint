@@ -1,0 +1,1734 @@
+import { LineEdit, TextEdit, ComboBox, CheckBox, ListView, ScrollView } from "std-widgets.slint";
+import {
+    ProjectData,
+    ServerData,
+    TabData,
+    CommandRow,
+    FileEntryData,
+    MappingData,
+    MappingStepRow
+} from "types.slint";
+import {
+    ActionButton,
+    ServerFormModal,
+    HostKeyModal,
+    ConfirmModal,
+    PromptModal
+} from "modals.slint";
+
+component SmallIconBtn inherits Rectangle {
+    in property <string> label;
+    in property <color> text-color: #9ca3af;
+    in property <color> hover-text-color: #ffffff;
+    in property <color> hover-bg: #374151;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    background: ta.has-hover && enabled ? hover-bg : transparent;
+    border-radius: 4px;
+    min-width: 22px;
+    height: 22px;
+    opacity: enabled ? 1.0 : 0.35;
+
+    Text {
+        text: root.label;
+        color: ta.has-hover && enabled ? hover-text-color : text-color;
+        font-size: 11px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FilePane inherits Rectangle {
+    in property <string> title;
+    in property <string> current-path;
+    in property <[FileEntryData]> entries;
+    in property <string> footer-text;
+    in property <string> error-text;
+    in property <bool> loading: false;
+    in property <int> selected-count: 0;
+    in-out property <string> search-query;
+    in-out property <int> sort-idx: 0;
+
+    callback navigate-up();
+    callback entry-clicked(int);
+    callback entry-toggled(int);
+    callback toggle-all();
+    callback refresh();
+    callback new-folder();
+    callback rename-selected();
+    callback delete-selected();
+    callback search-changed(string);
+    callback sort-changed(int);
+
+    border-width: 1px;
+    border-color: #374151;
+    border-radius: 8px;
+    background: #111827;
+    clip: true;
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 32px;
+            background: #1f2937;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 6px;
+                spacing: 4px;
+                alignment: space-between;
+                Text {
+                    text: root.title;
+                    color: #9ca3af;
+                    font-size: 11px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                HorizontalLayout {
+                    spacing: 2px;
+                    alignment: end;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
+                    SmallIconBtn { label: "+ Folder"; min-width: 58px; clicked => { root.new-folder(); } }
+                    SmallIconBtn { label: "✎ Rename"; min-width: 62px; enabled: selected-count == 1; clicked => { root.rename-selected(); } }
+                    SmallIconBtn { label: "🗑 Del"; min-width: 48px; text-color: #f87171; hover-text-color: #fca5a5; enabled: selected-count > 0; clicked => { root.delete-selected(); } }
+                    SmallIconBtn { label: "↻"; min-width: 24px; clicked => { root.refresh(); } }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: #374151; }
+
+        // Path bar
+        Rectangle {
+            height: 28px;
+            background: #1f2937;
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 6px;
+                if current-path != "/": SmallIconBtn {
+                    label: "↑ ..";
+                    min-width: 34px;
+                    clicked => { root.navigate-up(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.current-path;
+                    color: #e5e7eb;
+                    font-size: 11px;
+                    font-family: "Menlo";
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle { height: 1px; background: #374151; }
+
+        // Search & sort
+        Rectangle {
+            height: 36px;
+            background: #1f2937;
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 6px;
+                LineEdit {
+                    horizontal-stretch: 1;
+                    text <=> root.search-query;
+                    placeholder-text: "Search this folder...";
+                    font-size: 11px;
+                    edited(t) => { root.search-changed(t); }
+                }
+                ComboBox {
+                    width: 112px;
+                    model: ["Name A–Z", "Name Z–A", "Newest first", "Oldest first"];
+                    current-index <=> root.sort-idx;
+                    selected => { root.sort-changed(self.current-index); }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: #374151; }
+
+        // Table header
+        Rectangle {
+            height: 26px;
+            background: #1f2937;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 8px;
+                spacing: 6px;
+                Rectangle {
+                    width: 22px;
+                    SmallIconBtn {
+                        label: "☑";
+                        width: 22px;
+                        clicked => { root.toggle-all(); }
+                    }
+                }
+                Text { horizontal-stretch: 1; text: "Name"; color: #6b7280; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                Text { width: 64px; text: "Size"; color: #6b7280; font-size: 11px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                Text { width: 74px; text: "Modified"; color: #6b7280; font-size: 11px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+        Rectangle { height: 1px; background: #374151; }
+
+        // Body
+        Rectangle {
+            vertical-stretch: 1;
+            if error-text != "": Text {
+                x: 12px;
+                y: 12px;
+                width: parent.width - 24px;
+                text: root.error-text;
+                color: #f87171;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            if error-text == "" && loading: Text {
+                text: "Loading...";
+                color: #6b7280;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if error-text == "" && !loading && entries.length == 0: Text {
+                text: "Empty directory";
+                color: #4b5563;
+                font-size: 12px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if error-text == "" && !loading && entries.length > 0: ListView {
+                for entry[idx] in entries: Rectangle {
+                    height: 26px;
+                    background: entry.selected ? #1e3a8a66 : (row-ta.has-hover ? #1f2937 : transparent);
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Rectangle {
+                            width: 22px;
+                            CheckBox {
+                                checked: entry.selected;
+                                toggled => { root.entry-toggled(idx); }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            row-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.entry-clicked(idx); }
+                            }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Text {
+                                    text: entry.is_dir ? "📁" : "📄";
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: entry.name;
+                                    color: #e5e7eb;
+                                    font-size: 12px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Text {
+                            width: 64px;
+                            text: entry.is_dir ? "—" : entry.size_text;
+                            color: #6b7280;
+                            font-size: 11px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            width: 74px;
+                            text: entry.mtime_text;
+                            color: #4b5563;
+                            font-size: 11px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle { y: parent.height - 1px; height: 1px; background: #1f2937; }
+                }
+            }
+        }
+
+        // Footer
+        Rectangle {
+            height: 24px;
+            background: #1f2937;
+            Rectangle { y: 0; height: 1px; background: #374151; }
+            Text {
+                x: 8px;
+                text: root.footer-text;
+                color: #6b7280;
+                font-size: 11px;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Deployment Assistant";
+    min-width: 1000px;
+    min-height: 640px;
+    preferred-width: 1320px;
+    preferred-height: 820px;
+    background: #111827;
+
+    // ── Auth / Vault State ──
+    in property <bool> is-unlocked: false;
+    in property <bool> is-first-run: true;
+    in-out property <string> unlock-password;
+    in-out property <string> unlock-confirm;
+    in-out property <string> unlock-error;
+    in property <bool> unlock-busy: false;
+    in property <string> vault-path-label;
+    callback unlock-submit();
+    callback lock-vault();
+
+    // ── Sidebar / Projects / Servers ──
+    in-out property <bool> sidebar-collapsed: false;
+    in-out property <string> server-search;
+    in-out property <bool> show-new-project: false;
+    in-out property <string> new-project-name;
+    in-out property <int> new-project-color-idx: 0;
+    in property <[string]> preset-colors: ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#ef4444", "#06b6d4", "#f97316", "#ec4899"];
+    in property <[ServerData]> sidebar-items;
+    in property <string> active-tab-id;
+    in property <string> copied-server-id;
+
+    callback server-search-changed(string);
+    callback toggle-project-collapse(string);
+    callback delete-project(string);
+    callback create-project();
+    callback open-add-server();
+    callback open-edit-server(string);
+    callback delete-server(string);
+    callback select-server(string);
+    callback copy-server-host(string);
+
+    // ── Open Tabs & Panel Switching ──
+    in property <[TabData]> open-tabs;
+    in-out property <string> active-panel: "terminal"; // "terminal" | "sftp"
+    callback activate-tab(string);
+    callback close-tab(string);
+    callback switch-panel(string);
+
+    // ── Terminal State ──
+    in property <image> term-image;
+    in property <string> term-status-label: "Connecting...";
+    in property <int> term-conn-state: 0; // 0=connecting, 1=connected, 2=failed
+    in-out property <bool> term-show-search: false;
+    in-out property <string> term-search-query;
+    in property <string> term-search-count;
+    callback term-resized(float, float);
+    callback term-key-pressed(KeyEvent);
+    callback term-pointer-down(float, float);
+    callback term-pointer-move(float, float);
+    callback term-pointer-up(float, float);
+    callback term-scroll(float);
+    callback term-clear();
+    callback term-ctrl-c();
+    callback term-ctrl-z();
+    callback term-paste();
+    callback term-copy();
+    callback term-search-changed(string);
+    callback term-search-next();
+    callback term-search-prev();
+
+    // ── Command Playbook (Right Sidebar) ──
+    in property <[CommandRow]> playbook-rows;
+    in-out property <bool> show-new-cmd-group: false;
+    in-out property <string> new-cmd-group-label;
+    in-out property <bool> show-cmd-step-form: false;
+    in-out property <string> cmd-step-form-title;
+    in-out property <string> cmd-step-label;
+    in-out property <string> cmd-step-script;
+    in-out property <bool> cmd-step-is-group-edit: false;
+    callback toggle-cmd-group(string);
+    callback create-cmd-group();
+    callback open-add-cmd-step(string);
+    callback open-edit-cmd(string);
+    callback save-cmd-form();
+    callback cancel-cmd-form();
+    callback delete-cmd(string, bool);
+    callback run-cmd-step(string);
+    callback run-cmd-group(string);
+    callback move-cmd-step(string, int); // -1 up, +1 down
+
+    // ── SFTP Panel State ──
+    in property <int> sftp-status: 0; // 0=connecting, 1=connected, 2=error
+    in property <string> sftp-error;
+    in property <[string]> mapping-names: ["— None —"];
+    in-out property <int> active-mapping-idx: 0;
+    in property <bool> has-active-mapping: false;
+    in property <string> active-mapping-label;
+    in property <string> active-mapping-local-path;
+    in-out property <bool> show-mapping-form: false;
+    in-out property <bool> editing-mapping: false;
+    in-out property <string> mapping-form-label;
+
+    in property <string> local-path;
+    in property <[FileEntryData]> local-entries;
+    in property <string> local-footer;
+    in property <string> local-error;
+    in property <bool> local-loading: false;
+    in property <int> local-selected-count: 0;
+    in-out property <string> local-search;
+    in-out property <int> local-sort-idx: 0;
+
+    in property <string> remote-path;
+    in property <[FileEntryData]> remote-entries;
+    in property <string> remote-footer;
+    in property <string> remote-error;
+    in property <bool> remote-loading: false;
+    in property <int> remote-selected-count: 0;
+    in-out property <string> remote-search;
+    in-out property <int> remote-sort-idx: 0;
+
+    in property <bool> sftp-transferring: false;
+    in property <string> sftp-progress-label;
+    in property <string> sftp-progress-stats;
+    in property <float> sftp-progress-ratio: 0.0;
+    in property <string> sftp-log-text;
+
+    in-out property <bool> show-mapping-playbook: false;
+    in property <[MappingStepRow]> mapping-step-rows;
+    in-out property <bool> show-new-mstep-group: false;
+    in-out property <string> new-mstep-group-label;
+    in-out property <bool> show-mstep-form: false;
+    in-out property <string> mstep-form-title;
+    in-out property <string> mstep-label;
+    in-out property <string> mstep-script;
+    in-out property <int> mstep-ctx-idx: 0; // 0=local, 1=ssh
+    in-out property <bool> mstep-is-group-edit: false;
+
+    callback sftp-retry();
+    callback sftp-select-mapping(int);
+    callback sftp-open-new-mapping();
+    callback sftp-open-edit-mapping();
+    callback sftp-save-mapping();
+    callback sftp-delete-mapping();
+    callback local-nav-up();
+    callback local-entry-clicked(int);
+    callback local-entry-toggled(int);
+    callback local-toggle-all();
+    callback local-refresh();
+    callback local-new-folder();
+    callback local-rename();
+    callback local-delete();
+    callback local-search-changed(string);
+    callback local-sort-changed(int);
+    callback remote-nav-up();
+    callback remote-entry-clicked(int);
+    callback remote-entry-toggled(int);
+    callback remote-toggle-all();
+    callback remote-refresh();
+    callback remote-new-folder();
+    callback remote-rename();
+    callback remote-delete();
+    callback remote-search-changed(string);
+    callback remote-sort-changed(int);
+    callback sftp-upload();
+    callback sftp-download();
+    callback sftp-cancel-transfer();
+    callback toggle-mstep-group(string);
+    callback create-mstep-group();
+    callback open-add-mstep(string);
+    callback open-edit-mstep(string);
+    callback save-mstep-form();
+    callback cancel-mstep-form();
+    callback delete-mstep(string, bool);
+    callback run-mstep(string);
+    callback run-mstep-group(string);
+
+    // ── Modals ──
+    in-out property <bool> show-server-modal: false;
+    in-out property <bool> server-form-is-edit: false;
+    in-out property <string> sf-label;
+    in-out property <string> sf-host;
+    in-out property <string> sf-port: "22";
+    in-out property <string> sf-username;
+    in-out property <[string]> sf-project-names: ["No Project"];
+    in-out property <int> sf-project-idx: 0;
+    in-out property <int> sf-auth-idx: 0;
+    in-out property <string> sf-secret;
+    in-out property <string> sf-error;
+    in-out property <bool> sf-saving: false;
+    callback sf-browse-key();
+    callback sf-save();
+    callback sf-cancel();
+
+    in-out property <bool> show-hostkey-modal: false;
+    in-out property <string> hk-host-port;
+    in-out property <string> hk-stored-fp;
+    in-out property <string> hk-received-fp;
+    callback hk-trust();
+    callback hk-reject();
+
+    in-out property <bool> show-confirm-modal: false;
+    in-out property <string> confirm-title: "Confirm";
+    in-out property <string> confirm-message;
+    in-out property <string> confirm-btn-label: "Delete";
+    callback confirm-accepted();
+    callback confirm-cancelled();
+
+    in-out property <bool> show-prompt-modal: false;
+    in-out property <string> prompt-title;
+    in-out property <string> prompt-placeholder;
+    in-out property <string> prompt-value;
+    callback prompt-submitted(string);
+    callback prompt-cancelled();
+
+    // ════════════════════════════════════════════════════════════════════════
+    // LOCK / FIRST-RUN SCREEN
+    // ════════════════════════════════════════════════════════════════════════
+    if !is-unlocked: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #111827;
+
+        Rectangle {
+            width: 360px;
+            height: is-first-run ? 345px : 265px;
+            background: #1f2937;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: #374151;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+
+                Text {
+                    text: "Deployment Assistant";
+                    color: #ffffff;
+                    font-size: 18px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: is-first-run
+                        ? "Create a master password to encrypt your server credentials."
+                        : "Enter your master password to unlock.";
+                    color: #9ca3af;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                LineEdit {
+                    text <=> root.unlock-password;
+                    input-type: password;
+                    placeholder-text: is-first-run ? "Create master password" : "Master password";
+                    font-size: 13px;
+                    accepted => {
+                        if !is-first-run { root.unlock-submit(); }
+                    }
+                }
+
+                if is-first-run: LineEdit {
+                    text <=> root.unlock-confirm;
+                    input-type: password;
+                    placeholder-text: "Confirm password";
+                    font-size: 13px;
+                    accepted => { root.unlock-submit(); }
+                }
+
+                if unlock-error != "": Text {
+                    text: root.unlock-error;
+                    color: #f87171;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                if is-first-run: Text {
+                    text: "Remember this password — it cannot be recovered. All credentials are encrypted with Argon2id + AES-256-GCM.";
+                    color: #6b7280;
+                    font-size: 11px;
+                    wrap: word-wrap;
+                }
+
+                ActionButton {
+                    height: 36px;
+                    label: unlock-busy ? "Deriving key..." : (is-first-run ? "Create Password" : "Unlock");
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    enabled: !unlock-busy;
+                    clicked => { root.unlock-submit(); }
+                }
+
+                Text {
+                    text: root.vault-path-label;
+                    color: #4b5563;
+                    font-size: 10px;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // MAIN APPLICATION WORKSPACE
+    // ════════════════════════════════════════════════════════════════════════
+    if is-unlocked: HorizontalLayout {
+        width: 100%;
+        height: 100%;
+
+        // ── LEFT SIDEBAR: SERVERS ──
+        Rectangle {
+            width: sidebar-collapsed ? 58px : 250px;
+            background: #1f2937;
+
+            VerticalLayout {
+                // Search
+                if !sidebar-collapsed: Rectangle {
+                    height: 40px;
+                    HorizontalLayout {
+                        padding: 6px;
+                        LineEdit {
+                            text <=> root.server-search;
+                            placeholder-text: "Search servers...";
+                            font-size: 12px;
+                            edited(t) => { root.server-search-changed(t); }
+                        }
+                    }
+                }
+
+                // Toolbar
+                Rectangle {
+                    height: 30px;
+                    HorizontalLayout {
+                        padding-left: sidebar-collapsed ? 4px : 10px;
+                        padding-right: 6px;
+                        spacing: 4px;
+                        alignment: sidebar-collapsed ? center : space-between;
+
+                        if !sidebar-collapsed: Text {
+                            text: "SERVERS";
+                            color: #9ca3af;
+                            font-size: 11px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 2px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            SmallIconBtn {
+                                label: sidebar-collapsed ? "»" : "«";
+                                clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+                            }
+                            if !sidebar-collapsed: SmallIconBtn {
+                                label: "+ Project";
+                                min-width: 56px;
+                                clicked => { root.show-new-project = !root.show-new-project; }
+                            }
+                            if !sidebar-collapsed: SmallIconBtn {
+                                label: "+ Server";
+                                text-color: #60a5fa;
+                                hover-text-color: #93c5fd;
+                                min-width: 54px;
+                                clicked => { root.open-add-server(); }
+                            }
+                            if !sidebar-collapsed: SmallIconBtn {
+                                label: "🔒";
+                                min-width: 24px;
+                                clicked => { root.lock-vault(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: #374151; }
+
+                // Inline New Project Form
+                if show-new-project && !sidebar-collapsed: Rectangle {
+                    height: 98px;
+                    background: #11182780;
+                    VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        LineEdit {
+                            text <=> root.new-project-name;
+                            placeholder-text: "Project name";
+                            font-size: 12px;
+                            accepted => { root.create-project(); }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for c[idx] in preset-colors: Rectangle {
+                                width: 18px;
+                                height: 18px;
+                                border-radius: 9px;
+                                border-width: new-project-color-idx == idx ? 2px : 0px;
+                                border-color: #ffffff;
+                                background: idx == 0 ? #3b82f6
+                                          : idx == 1 ? #10b981
+                                          : idx == 2 ? #8b5cf6
+                                          : idx == 3 ? #f59e0b
+                                          : idx == 4 ? #ef4444
+                                          : idx == 5 ? #06b6d4
+                                          : idx == 6 ? #f97316
+                                          : #ec4899;
+                                TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.new-project-color-idx = idx; }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            ActionButton {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                label: "Create";
+                                bg: #2563eb;
+                                hover-bg: #1d4ed8;
+                                font-size: 11px;
+                                clicked => { root.create-project(); }
+                            }
+                            ActionButton {
+                                horizontal-stretch: 1;
+                                height: 24px;
+                                label: "Cancel";
+                                font-size: 11px;
+                                clicked => { root.show-new-project = false; }
+                            }
+                        }
+                    }
+                }
+
+                // Server List
+                if sidebar-items.length == 0 && !sidebar-collapsed: Text {
+                    text: "No servers yet — click + Server";
+                    color: #6b7280;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    vertical-stretch: 1;
+                }
+
+                if sidebar-items.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for item in sidebar-items: Rectangle {
+                        height: sidebar-collapsed
+                            ? (item.is_header ? 6px : 48px)
+                            : (item.is_header ? 28px : 44px);
+
+                        // Collapsed badge mode
+                        if sidebar-collapsed && !item.is_header: Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            x: 10px;
+                            y: 5px;
+                            border-radius: 8px;
+                            border-width: active-tab-id == item.id ? 2px : 0px;
+                            border-color: #ffffff;
+                            background: item.project_id == "" ? #4b5563 : #2563eb;
+                            Text {
+                                text: item.label;
+                                color: #ffffff;
+                                font-size: 13px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-server(item.id); }
+                            }
+                        }
+
+                        // Expanded Group Header
+                        if !sidebar-collapsed && item.is_header: Rectangle {
+                            background: hdr-ta.has-hover ? #37415155 : transparent;
+                            hdr-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-project-collapse(item.id); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 6px;
+                                spacing: 6px;
+                                Text {
+                                    text: item.collapsed ? "▸" : "▾";
+                                    color: #6b7280;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "●";
+                                    color: item.id == "__ungrouped__" ? #6b7280 : #3b82f6;
+                                    font-size: 10px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: item.label;
+                                    color: #d1d5db;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: item.header_count;
+                                    color: #6b7280;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                if item.id != "__ungrouped__": SmallIconBtn {
+                                    label: "✕";
+                                    text-color: #f87171;
+                                    hover-text-color: #fca5a5;
+                                    clicked => { root.delete-project(item.id); }
+                                }
+                            }
+                        }
+
+                        // Expanded Server Row
+                        if !sidebar-collapsed && !item.is_header: Rectangle {
+                            background: active-tab-id == item.id ? #2563eb : (srv-ta.has-hover ? #374151 : transparent);
+                            srv-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-server(item.id); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 24px;
+                                padding-right: 6px;
+                                spacing: 4px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: item.label;
+                                        color: active-tab-id == item.id ? #ffffff : #e5e7eb;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: item.username + "@" + item.host + ":" + item.port;
+                                        color: active-tab-id == item.id ? #dbeafe : #9ca3af;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                }
+                                if srv-ta.has-hover || active-tab-id == item.id: HorizontalLayout {
+                                    spacing: 1px;
+                                    padding-top: 11px;
+                                    padding-bottom: 11px;
+                                    SmallIconBtn {
+                                        label: copied-server-id == item.id ? "✓" : "⧉";
+                                        text-color: #d1d5db;
+                                        clicked => { root.copy-server-host(item.id); }
+                                    }
+                                    SmallIconBtn {
+                                        label: "✎";
+                                        text-color: #d1d5db;
+                                        clicked => { root.open-edit-server(item.id); }
+                                    }
+                                    SmallIconBtn {
+                                        label: "✕";
+                                        text-color: #fca5a5;
+                                        clicked => { root.delete-server(item.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: #374151; }
+
+        // ── CENTER MAIN AREA ──
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            // Open Connection Tabs Bar
+            Rectangle {
+                height: 36px;
+                background: #1f2937;
+                HorizontalLayout {
+                    if open-tabs.length == 0: Rectangle {
+                        width: 300px;
+                        Text {
+                            x: 16px;
+                            text: "Select a server from the sidebar to connect";
+                            color: #6b7280;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+                    for tab in open-tabs: Rectangle {
+                        width: 155px;
+                        background: active-tab-id == tab.server_id ? #111827 : (tab-ta.has-hover ? #37415166 : transparent);
+                        tab-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.activate-tab(tab.server_id); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 6px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: tab.label;
+                                color: active-tab-id == tab.server_id ? #ffffff : #9ca3af;
+                                font-size: 12px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                            SmallIconBtn {
+                                label: "×";
+                                clicked => { root.close-tab(tab.server_id); }
+                            }
+                        }
+                        Rectangle { x: parent.width - 1px; width: 1px; background: #374151; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+            Rectangle { height: 1px; background: #374151; }
+
+            // Panel switcher (Terminal | SFTP)
+            if active-tab-id != "": Rectangle {
+                height: 32px;
+                background: #1f2937;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    spacing: 4px;
+                    ActionButton {
+                        width: 78px;
+                        label: "Terminal";
+                        bg: active-panel == "terminal" ? #374151 : transparent;
+                        hover-bg: #374151;
+                        text-color: active-panel == "terminal" ? #ffffff : #9ca3af;
+                        clicked => { root.switch-panel("terminal"); }
+                    }
+                    ActionButton {
+                        width: 64px;
+                        label: "SFTP";
+                        bg: active-panel == "sftp" ? #374151 : transparent;
+                        hover-bg: #374151;
+                        text-color: active-panel == "sftp" ? #ffffff : #9ca3af;
+                        clicked => { root.switch-panel("sftp"); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+            if active-tab-id != "": Rectangle { height: 1px; background: #374151; }
+
+            // Content + Right Playbook
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                // Empty state
+                if active-tab-id == "": Rectangle {
+                    horizontal-stretch: 1;
+                    background: #111827;
+                    Text {
+                        text: "No active connections";
+                        color: #6b7280;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // ── TERMINAL PANEL ──
+                if active-tab-id != "" && active-panel == "terminal": VerticalLayout {
+                    horizontal-stretch: 1;
+
+                    // Terminal toolbar
+                    Rectangle {
+                        height: 34px;
+                        background: #1a2232;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                y: 13px;
+                                border-radius: 4px;
+                                background: term-conn-state == 1 ? #22c55e : (term-conn-state == 2 ? #ef4444 : #eab308);
+                            }
+                            Text {
+                                text: root.term-status-label;
+                                color: #9ca3af;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+
+                            if term-show-search: HorizontalLayout {
+                                spacing: 4px;
+                                padding-top: 3px;
+                                padding-bottom: 3px;
+                                LineEdit {
+                                    width: 150px;
+                                    text <=> root.term-search-query;
+                                    placeholder-text: "Search...";
+                                    font-size: 11px;
+                                    edited(t) => { root.term-search-changed(t); }
+                                    accepted => { root.term-search-next(); }
+                                }
+                                if term-search-count != "": Text {
+                                    text: root.term-search-count;
+                                    color: #9ca3af;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                SmallIconBtn { label: "↑"; clicked => { root.term-search-prev(); } }
+                                SmallIconBtn { label: "↓"; clicked => { root.term-search-next(); } }
+                                SmallIconBtn {
+                                    label: "✕";
+                                    text-color: #f87171;
+                                    clicked => {
+                                        root.term-show-search = false;
+                                        root.term-search-query = "";
+                                        root.term-search-changed("");
+                                    }
+                                }
+                            }
+
+                            ActionButton {
+                                width: 58px;
+                                label: "🔍 Find";
+                                font-size: 11px;
+                                clicked => { root.term-show-search = !root.term-show-search; }
+                            }
+                            ActionButton {
+                                width: 54px;
+                                label: "Copy";
+                                font-size: 11px;
+                                clicked => { root.term-copy(); }
+                            }
+                            ActionButton {
+                                width: 54px;
+                                label: "Paste";
+                                font-size: 11px;
+                                enabled: term-conn-state == 1;
+                                clicked => { root.term-paste(); }
+                            }
+                            ActionButton {
+                                width: 58px;
+                                label: "Clear";
+                                font-size: 11px;
+                                clicked => { root.term-clear(); }
+                            }
+                            ActionButton {
+                                width: 62px;
+                                label: "Ctrl+C";
+                                font-size: 11px;
+                                enabled: term-conn-state == 1;
+                                clicked => { root.term-ctrl-c(); }
+                            }
+                            ActionButton {
+                                width: 62px;
+                                label: "Ctrl+Z";
+                                font-size: 11px;
+                                enabled: term-conn-state == 1;
+                                clicked => { root.term-ctrl-z(); }
+                            }
+                        }
+                    }
+                    Rectangle { height: 1px; background: #374151; }
+
+                    // Terminal Canvas
+                    term-box := Rectangle {
+                        vertical-stretch: 1;
+                        background: #111827;
+                        clip: true;
+
+                        changed width => {
+                            root.term-resized(self.width / 1px, self.height / 1px);
+                        }
+                        changed height => {
+                            root.term-resized(self.width / 1px, self.height / 1px);
+                        }
+
+                        term-focus := FocusScope {
+                            width: 100%;
+                            height: 100%;
+
+                            key-pressed(event) => {
+                                if event.modifiers.meta && event.text == "f" {
+                                    root.term-show-search = !root.term-show-search;
+                                    return accept;
+                                }
+                                if event.modifiers.meta && event.text == "v" {
+                                    root.term-paste();
+                                    return accept;
+                                }
+                                if event.modifiers.meta && event.text == "c" {
+                                    root.term-copy();
+                                    return accept;
+                                }
+                                root.term-key-pressed(event);
+                                accept
+                            }
+
+                            TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: text;
+                                pointer-event(ev) => {
+                                    if ev.kind == PointerEventKind.down {
+                                        term-focus.focus();
+                                        root.term-pointer-down(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    } else if ev.kind == PointerEventKind.up {
+                                        root.term-pointer-up(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    }
+                                }
+                                moved => {
+                                    if self.pressed {
+                                        root.term-pointer-move(self.mouse-x / 1px, self.mouse-y / 1px);
+                                    }
+                                }
+                                scroll-event(ev) => {
+                                    root.term-scroll(ev.delta-y / 1px);
+                                    accept
+                                }
+                            }
+
+                            Image {
+                                width: 100%;
+                                height: 100%;
+                                source: root.term-image;
+                                image-fit: fill;
+                            }
+                        }
+                    }
+                }
+
+                // ── SFTP PANEL ──
+                if active-tab-id != "" && active-panel == "sftp": Rectangle {
+                    horizontal-stretch: 1;
+                    background: #111827;
+
+                    if sftp-status == 0: Text {
+                        text: "Connecting SFTP...";
+                        color: #9ca3af;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    if sftp-status == 2: VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Text { text: "SFTP connection failed"; color: #f87171; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                        Text { text: root.sftp-error; color: #9ca3af; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+                        HorizontalLayout {
+                            alignment: center;
+                            ActionButton {
+                                width: 90px;
+                                height: 32px;
+                                label: "Retry";
+                                bg: #2563eb;
+                                hover-bg: #1d4ed8;
+                                clicked => { root.sftp-retry(); }
+                            }
+                        }
+                    }
+
+                    if sftp-status == 1: VerticalLayout {
+                        // Mappings bar
+                        Rectangle {
+                            height: 38px;
+                            background: #1f2937;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-top: 5px;
+                                padding-bottom: 5px;
+                                spacing: 8px;
+                                Text { text: "Mapping:"; color: #9ca3af; font-size: 12px; vertical-alignment: center; }
+                                ComboBox {
+                                    horizontal-stretch: 1;
+                                    model: root.mapping-names;
+                                    current-index <=> root.active-mapping-idx;
+                                    selected => { root.sftp-select-mapping(self.current-index); }
+                                }
+                                if has-active-mapping: SmallIconBtn {
+                                    label: "✎ Edit";
+                                    min-width: 52px;
+                                    clicked => { root.sftp-open-edit-mapping(); }
+                                }
+                                if has-active-mapping: SmallIconBtn {
+                                    label: "✕";
+                                    text-color: #f87171;
+                                    clicked => { root.sftp-delete-mapping(); }
+                                }
+                                ActionButton {
+                                    width: 112px;
+                                    label: "+ Save Mapping";
+                                    font-size: 11px;
+                                    bg: #374151;
+                                    text-color: #60a5fa;
+                                    clicked => { root.sftp-open-new-mapping(); }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #374151; }
+
+                        if show-mapping-form: Rectangle {
+                            height: 60px;
+                            background: #1a2232;
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    LineEdit {
+                                        text <=> root.mapping-form-label;
+                                        placeholder-text: "Label (e.g. Frontend, API)";
+                                        font-size: 12px;
+                                        accepted => { root.sftp-save-mapping(); }
+                                    }
+                                    Text {
+                                        text: (editing-mapping ? "Re-points to: " : "") + local-path + " ↔ " + remote-path;
+                                        color: #6b7280;
+                                        font-size: 10px;
+                                        overflow: elide;
+                                    }
+                                }
+                                ActionButton {
+                                    width: 68px;
+                                    label: editing-mapping ? "Update" : "Save";
+                                    bg: #2563eb;
+                                    hover-bg: #1d4ed8;
+                                    clicked => { root.sftp-save-mapping(); }
+                                }
+                                ActionButton {
+                                    width: 68px;
+                                    label: "Cancel";
+                                    clicked => { root.show-mapping-form = false; }
+                                }
+                            }
+                        }
+
+                        // Dual Pane
+                        HorizontalLayout {
+                            vertical-stretch: 1;
+                            padding: 8px;
+                            spacing: 6px;
+
+                            FilePane {
+                                horizontal-stretch: 1;
+                                title: "LOCAL";
+                                current-path: root.local-path;
+                                entries: root.local-entries;
+                                footer-text: root.local-footer;
+                                error-text: root.local-error;
+                                loading: root.local-loading;
+                                selected-count: root.local-selected-count;
+                                search-query <=> root.local-search;
+                                sort-idx <=> root.local-sort-idx;
+                                navigate-up => { root.local-nav-up(); }
+                                entry-clicked(i) => { root.local-entry-clicked(i); }
+                                entry-toggled(i) => { root.local-entry-toggled(i); }
+                                toggle-all => { root.local-toggle-all(); }
+                                refresh => { root.local-refresh(); }
+                                new-folder => { root.local-new-folder(); }
+                                rename-selected => { root.local-rename(); }
+                                delete-selected => { root.local-delete(); }
+                                search-changed(q) => { root.local-search-changed(q); }
+                                sort-changed(s) => { root.local-sort-changed(s); }
+                            }
+
+                            VerticalLayout {
+                                width: 92px;
+                                alignment: center;
+                                spacing: 8px;
+                                ActionButton {
+                                    height: 32px;
+                                    label: "Upload →";
+                                    bg: #2563eb;
+                                    hover-bg: #1d4ed8;
+                                    enabled: local-selected-count > 0 && !sftp-transferring;
+                                    clicked => { root.sftp-upload(); }
+                                }
+                                ActionButton {
+                                    height: 32px;
+                                    label: "← Download";
+                                    bg: #16a34a;
+                                    hover-bg: #15803d;
+                                    enabled: remote-selected-count > 0 && !sftp-transferring;
+                                    clicked => { root.sftp-download(); }
+                                }
+                                if sftp-transferring: ActionButton {
+                                    height: 30px;
+                                    label: "✕ Cancel";
+                                    bg: #dc2626;
+                                    hover-bg: #b91c1c;
+                                    clicked => { root.sftp-cancel-transfer(); }
+                                }
+                            }
+
+                            FilePane {
+                                horizontal-stretch: 1;
+                                title: "REMOTE";
+                                current-path: root.remote-path;
+                                entries: root.remote-entries;
+                                footer-text: root.remote-footer;
+                                error-text: root.remote-error;
+                                loading: root.remote-loading;
+                                selected-count: root.remote-selected-count;
+                                search-query <=> root.remote-search;
+                                sort-idx <=> root.remote-sort-idx;
+                                navigate-up => { root.remote-nav-up(); }
+                                entry-clicked(i) => { root.remote-entry-clicked(i); }
+                                entry-toggled(i) => { root.remote-entry-toggled(i); }
+                                toggle-all => { root.remote-toggle-all(); }
+                                refresh => { root.remote-refresh(); }
+                                new-folder => { root.remote-new-folder(); }
+                                rename-selected => { root.remote-rename(); }
+                                delete-selected => { root.remote-delete(); }
+                                search-changed(q) => { root.remote-search-changed(q); }
+                                sort-changed(s) => { root.remote-sort-changed(s); }
+                            }
+                        }
+
+                        // Local / Mapping Playbook
+                        Rectangle { height: 1px; background: #374151; }
+                        Rectangle {
+                            height: 28px;
+                            background: #1f2937;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if has-active-mapping { root.show-mapping-playbook = !root.show-mapping-playbook; }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                Text {
+                                    text: (show-mapping-playbook && has-active-mapping) ? "▾" : "▸";
+                                    color: #6b7280;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "LOCAL PLAYBOOK";
+                                    color: #9ca3af;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: has-active-mapping
+                                        ? (active-mapping-label + " (" + active-mapping-local-path + ")")
+                                        : "select a mapping to configure";
+                                    color: #6b7280;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                }
+                                if show-mapping-playbook && has-active-mapping: SmallIconBtn {
+                                    label: "+ Group";
+                                    min-width: 58px;
+                                    text-color: #60a5fa;
+                                    clicked => { root.show-new-mstep-group = !root.show-new-mstep-group; }
+                                }
+                            }
+                        }
+
+                        if show-mapping-playbook && has-active-mapping: Rectangle {
+                            height: 190px;
+                            background: #111827;
+                            VerticalLayout {
+                                if show-new-mstep-group: Rectangle {
+                                    height: 38px;
+                                    background: #1f2937;
+                                    HorizontalLayout {
+                                        padding: 4px;
+                                        spacing: 6px;
+                                        LineEdit {
+                                            horizontal-stretch: 1;
+                                            text <=> root.new-mstep-group-label;
+                                            placeholder-text: "Group name (e.g. Build, Deploy)";
+                                            font-size: 11px;
+                                            accepted => { root.create-mstep-group(); }
+                                        }
+                                        ActionButton {
+                                            width: 56px;
+                                            label: "Add";
+                                            bg: #2563eb;
+                                            font-size: 11px;
+                                            clicked => { root.create-mstep-group(); }
+                                        }
+                                    }
+                                }
+
+                                if show-mstep-form: Rectangle {
+                                    height: mstep-is-group-edit ? 72px : 132px;
+                                    background: #1f2937;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 6px;
+                                        Text { text: root.mstep-form-title; color: #93c5fd; font-size: 11px; font-weight: 600; }
+                                        LineEdit { text <=> root.mstep-label; placeholder-text: "Name"; font-size: 11px; }
+                                        if !mstep-is-group-edit: LineEdit { text <=> root.mstep-script; placeholder-text: "Shell command or script..."; font-size: 11px; }
+                                        HorizontalLayout {
+                                            spacing: 6px;
+                                            if !mstep-is-group-edit: ComboBox {
+                                                width: 110px;
+                                                model: ["Local", "SSH"];
+                                                current-index <=> root.mstep-ctx-idx;
+                                            }
+                                            ActionButton { width: 64px; label: "Save"; bg: #2563eb; font-size: 11px; clicked => { root.save-mstep-form(); } }
+                                            ActionButton { width: 64px; label: "Cancel"; font-size: 11px; clicked => { root.cancel-mstep-form(); } }
+                                            Rectangle { horizontal-stretch: 1; }
+                                        }
+                                    }
+                                }
+
+                                if !show-mstep-form && mapping-step-rows.length == 0: Text {
+                                    text: "No steps yet — click + Group to create one";
+                                    color: #4b5563;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    vertical-stretch: 1;
+                                }
+
+                                if !show-mstep-form && mapping-step-rows.length > 0: ListView {
+                                    vertical-stretch: 1;
+                                    for row in mapping-step-rows: Rectangle {
+                                        height: row.is_group ? 30px : 38px;
+                                        background: row.running ? #713f1244 : (ms-ta.has-hover ? #1f2937 : transparent);
+                                        ms-ta := TouchArea {
+                                            clicked => {
+                                                if row.is_group { root.toggle-mstep-group(row.id); }
+                                            }
+                                        }
+                                        if row.is_group: HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 8px;
+                                            spacing: 6px;
+                                            Text { text: row.collapsed ? "▸" : "▾"; color: #6b7280; font-size: 11px; vertical-alignment: center; }
+                                            Text { text: row.label; color: #e5e7eb; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                            Text { text: row.step_count + " steps"; color: #6b7280; font-size: 11px; vertical-alignment: center; }
+                                            Rectangle { horizontal-stretch: 1; }
+                                            SmallIconBtn { label: "+ Step"; min-width: 48px; text-color: #60a5fa; clicked => { root.open-add-mstep(row.id); } }
+                                            if row.step_count > 0: SmallIconBtn { label: "▶ All"; min-width: 40px; text-color: #4ade80; clicked => { root.run-mstep-group(row.id); } }
+                                            SmallIconBtn { label: "✎"; clicked => { root.open-edit-mstep(row.id); } }
+                                            SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-mstep(row.id, true); } }
+                                        }
+                                        if !row.is_group: HorizontalLayout {
+                                            padding-left: 24px;
+                                            padding-right: 8px;
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                HorizontalLayout {
+                                                    spacing: 6px;
+                                                    Text { text: row.label; color: #d1d5db; font-size: 12px; font-weight: 500; }
+                                                    Rectangle {
+                                                        width: 38px;
+                                                        height: 15px;
+                                                        border-radius: 3px;
+                                                        background: row.exec_context == "local" ? #1e3a8a : #581c87;
+                                                        Text {
+                                                            text: row.exec_context == "local" ? "local" : "ssh";
+                                                            color: row.exec_context == "local" ? #93c5fd : #d8b4fe;
+                                                            font-size: 9px;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                    }
+                                                }
+                                                Text { text: row.script; color: #6b7280; font-size: 10px; font-family: "Menlo"; overflow: elide; }
+                                            }
+                                            SmallIconBtn { label: "✎"; clicked => { root.open-edit-mstep(row.id); } }
+                                            SmallIconBtn { label: row.running ? "…" : "▶"; text-color: #4ade80; enabled: !row.running; clicked => { root.run-mstep(row.id); } }
+                                            SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-mstep(row.id, false); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Transfer Progress
+                        if sftp-transferring: Rectangle {
+                            height: 44px;
+                            background: #1f2937;
+                            Rectangle { y: 0; height: 1px; background: #374151; }
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    Text { horizontal-stretch: 1; text: root.sftp-progress-label; color: #d1d5db; font-size: 11px; overflow: elide; }
+                                    Text { text: root.sftp-progress-stats; color: #9ca3af; font-size: 11px; }
+                                }
+                                Rectangle {
+                                    height: 6px;
+                                    background: #374151;
+                                    border-radius: 3px;
+                                    clip: true;
+                                    Rectangle {
+                                        x: 0;
+                                        height: 100%;
+                                        width: parent.width * root.sftp-progress-ratio;
+                                        background: #3b82f6;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Status Log
+                        Rectangle { height: 1px; background: #374151; }
+                        Rectangle {
+                            height: 68px;
+                            background: #1f2937;
+                            ScrollView {
+                                content-height: log-txt.preferred-height + 12px;
+                                log-txt := Text {
+                                    x: 10px;
+                                    y: 6px;
+                                    width: parent.width - 20px;
+                                    text: sftp-log-text == "" ? "Ready" : sftp-log-text;
+                                    color: #9ca3af;
+                                    font-size: 11px;
+                                    font-family: "Menlo";
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── RIGHT SIDEBAR: COMMAND PLAYBOOK ──
+                if active-tab-id != "": Rectangle { width: 1px; background: #374151; }
+                if active-tab-id != "": Rectangle {
+                    width: 260px;
+                    background: #1f2937;
+
+                    VerticalLayout {
+                        Rectangle {
+                            height: 34px;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 8px;
+                                alignment: space-between;
+                                Text {
+                                    text: "PLAYBOOK";
+                                    color: #9ca3af;
+                                    font-size: 11px;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                }
+                                SmallIconBtn {
+                                    label: show-new-cmd-group ? "Cancel" : "+ Group";
+                                    min-width: 56px;
+                                    text-color: #60a5fa;
+                                    clicked => { root.show-new-cmd-group = !root.show-new-cmd-group; }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #374151; }
+
+                        if show-new-cmd-group: Rectangle {
+                            height: 40px;
+                            background: #11182766;
+                            HorizontalLayout {
+                                padding: 6px;
+                                spacing: 6px;
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    text <=> root.new-cmd-group-label;
+                                    placeholder-text: "Group name (e.g. Deploy)";
+                                    font-size: 11px;
+                                    accepted => { root.create-cmd-group(); }
+                                }
+                                ActionButton {
+                                    width: 48px;
+                                    label: "Add";
+                                    bg: #2563eb;
+                                    font-size: 11px;
+                                    clicked => { root.create-cmd-group(); }
+                                }
+                            }
+                        }
+
+                        if show-cmd-step-form: Rectangle {
+                            height: cmd-step-is-group-edit ? 105px : 180px;
+                            background: #111827;
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 6px;
+                                Text { text: root.cmd-step-form-title; color: #93c5fd; font-size: 11px; font-weight: 600; }
+                                LineEdit {
+                                    text <=> root.cmd-step-label;
+                                    placeholder-text: "Name";
+                                    font-size: 12px;
+                                }
+                                if !cmd-step-is-group-edit: TextEdit {
+                                    vertical-stretch: 1;
+                                    text <=> root.cmd-step-script;
+                                    font-size: 11px;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        height: 28px;
+                                        label: "Save";
+                                        bg: #2563eb;
+                                        font-size: 11px;
+                                        clicked => { root.save-cmd-form(); }
+                                    }
+                                    ActionButton {
+                                        horizontal-stretch: 1;
+                                        height: 28px;
+                                        label: "Cancel";
+                                        font-size: 11px;
+                                        clicked => { root.cancel-cmd-form(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !show-cmd-step-form && playbook-rows.length == 0: Text {
+                            text: "No groups yet — click + Group";
+                            color: #6b7280;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            vertical-stretch: 1;
+                        }
+
+                        if !show-cmd-step-form && playbook-rows.length > 0: ListView {
+                            vertical-stretch: 1;
+                            for row in playbook-rows: Rectangle {
+                                height: row.is_group ? 34px : 44px;
+                                background: cmd-ta.has-hover ? #37415155 : (row.is_group ? transparent : #11182766);
+                                cmd-ta := TouchArea {
+                                    clicked => {
+                                        if row.is_group { root.toggle-cmd-group(row.id); }
+                                    }
+                                }
+                                if row.is_group: HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 6px;
+                                    spacing: 4px;
+                                    Text { text: row.collapsed ? "▸" : "▾"; color: #6b7280; font-size: 11px; vertical-alignment: center; }
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: row.label;
+                                        color: #e5e7eb;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    Text { text: row.step_count; color: #6b7280; font-size: 11px; vertical-alignment: center; }
+                                    SmallIconBtn { label: "＋"; text-color: #60a5fa; clicked => { root.open-add-cmd-step(row.id); } }
+                                    if row.step_count > 0: SmallIconBtn { label: "▶ All"; min-width: 38px; text-color: #4ade80; clicked => { root.run-cmd-group(row.id); } }
+                                    SmallIconBtn { label: "✎"; clicked => { root.open-edit-cmd(row.id); } }
+                                    SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-cmd(row.id, true); } }
+                                }
+                                if !row.is_group: HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 6px;
+                                    spacing: 4px;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Text { text: row.label; color: #d1d5db; font-size: 12px; font-weight: 500; overflow: elide; }
+                                        Text { text: row.script; color: #6b7280; font-size: 10px; font-family: "Menlo"; overflow: elide; }
+                                    }
+                                    if row.can_move_up: SmallIconBtn { label: "↑"; clicked => { root.move-cmd-step(row.id, -1); } }
+                                    if row.can_move_down: SmallIconBtn { label: "↓"; clicked => { root.move-cmd-step(row.id, 1); } }
+                                    SmallIconBtn { label: "✎"; clicked => { root.open-edit-cmd(row.id); } }
+                                    SmallIconBtn { label: "▶"; text-color: #4ade80; clicked => { root.run-cmd-step(row.id); } }
+                                    SmallIconBtn { label: "✕"; text-color: #f87171; clicked => { root.delete-cmd(row.id, false); } }
+                                }
+                                Rectangle { y: parent.height - 1px; height: 1px; background: #37415166; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ════════════════════════════════════════════════════════════════════════
+    // MODAL OVERLAYS
+    // ════════════════════════════════════════════════════════════════════════
+    if show-server-modal: ServerFormModal {
+        width: 100%;
+        height: 100%;
+        is-edit: root.server-form-is-edit;
+        label <=> root.sf-label;
+        host <=> root.sf-host;
+        port <=> root.sf-port;
+        username <=> root.sf-username;
+        project-names: root.sf-project-names;
+        selected-project-idx <=> root.sf-project-idx;
+        auth-type-idx <=> root.sf-auth-idx;
+        secret <=> root.sf-secret;
+        error-msg <=> root.sf-error;
+        saving: root.sf-saving;
+        browse-key => { root.sf-browse-key(); }
+        save => { root.sf-save(); }
+        cancel => { root.sf-cancel(); }
+    }
+
+    if show-hostkey-modal: HostKeyModal {
+        width: 100%;
+        height: 100%;
+        host-port: root.hk-host-port;
+        stored-fp: root.hk-stored-fp;
+        received-fp: root.hk-received-fp;
+        trust-new-key => { root.hk-trust(); }
+        reject-key => { root.hk-reject(); }
+    }
+
+    if show-confirm-modal: ConfirmModal {
+        width: 100%;
+        height: 100%;
+        title: root.confirm-title;
+        message: root.confirm-message;
+        confirm-label: root.confirm-btn-label;
+        confirmed => { root.confirm-accepted(); }
+        cancelled => { root.confirm-cancelled(); }
+    }
+
+    if show-prompt-modal: PromptModal {
+        width: 100%;
+        height: 100%;
+        title: root.prompt-title;
+        placeholder: root.prompt-placeholder;
+        value <=> root.prompt-value;
+        submitted(v) => { root.prompt-submitted(v); }
+        cancelled => { root.prompt-cancelled(); }
+    }
+}

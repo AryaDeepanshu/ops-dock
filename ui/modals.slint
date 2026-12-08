@@ -1,0 +1,408 @@
+import { LineEdit, ComboBox } from "std-widgets.slint";
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <color> bg: #374151;
+    in property <color> hover-bg: #4b5563;
+    in property <color> text-color: #f3f4f6;
+    in property <bool> enabled: true;
+    in property <length> font-size: 12px;
+    callback clicked();
+
+    background: !enabled ? #1f2937 : (ta.has-hover ? hover-bg : bg);
+    border-radius: 6px;
+    opacity: enabled ? 1.0 : 0.45;
+    min-height: 28px;
+
+    Text {
+        text: root.label;
+        color: root.text-color;
+        font-size: root.font-size;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ServerFormModal inherits Rectangle {
+    in property <bool> is-edit: false;
+    in-out property <string> label;
+    in-out property <string> host;
+    in-out property <string> port: "22";
+    in-out property <string> username;
+    in-out property <[string]> project-names: ["No Project"];
+    in-out property <int> selected-project-idx: 0;
+    in-out property <int> auth-type-idx: 0; // 0 = Password, 1 = Private Key Path
+    in-out property <string> secret;
+    in-out property <string> error-msg;
+    in property <bool> saving: false;
+
+    callback browse-key();
+    callback save();
+    callback cancel();
+
+    background: #00000099;
+
+    // Absorb background clicks
+    TouchArea { }
+
+    Rectangle {
+        width: 410px;
+        height: is-edit ? 520px : 500px;
+        background: #1f2937;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #374151;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+
+            Text {
+                text: is-edit ? "Edit Server" : "Add Server";
+                color: #ffffff;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Label"; color: #9ca3af; font-size: 11px; }
+                LineEdit {
+                    text <=> root.label;
+                    placeholder-text: "My Production Server";
+                    font-size: 12px;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Host"; color: #9ca3af; font-size: 11px; }
+                LineEdit {
+                    text <=> root.host;
+                    placeholder-text: "192.168.1.1";
+                    font-size: 12px;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: "Port"; color: #9ca3af; font-size: 11px; }
+                    LineEdit {
+                        text <=> root.port;
+                        placeholder-text: "22";
+                        font-size: 12px;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 2;
+                    spacing: 4px;
+                    Text { text: "Username"; color: #9ca3af; font-size: 11px; }
+                    LineEdit {
+                        text <=> root.username;
+                        placeholder-text: "ubuntu";
+                        font-size: 12px;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Project"; color: #9ca3af; font-size: 11px; }
+                ComboBox {
+                    model: root.project-names;
+                    current-index <=> root.selected-project-idx;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Auth Type"; color: #9ca3af; font-size: 11px; }
+                ComboBox {
+                    model: ["Password", "Private Key Path"];
+                    current-index <=> root.auth-type-idx;
+                }
+            }
+
+            if auth-type-idx == 0: VerticalLayout {
+                spacing: 4px;
+                Text { text: "Password"; color: #9ca3af; font-size: 11px; }
+                LineEdit {
+                    text <=> root.secret;
+                    input-type: password;
+                    placeholder-text: "••••••••";
+                    font-size: 12px;
+                }
+            }
+
+            if auth-type-idx == 1: VerticalLayout {
+                spacing: 4px;
+                Text { text: "Private Key File"; color: #9ca3af; font-size: 11px; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    LineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.secret;
+                        placeholder-text: "/Users/you/.ssh/id_ed25519";
+                        font-size: 12px;
+                    }
+                    ActionButton {
+                        width: 72px;
+                        label: "Browse";
+                        bg: #4b5563;
+                        hover-bg: #6b7280;
+                        clicked => { root.browse-key(); }
+                    }
+                }
+            }
+
+            if is-edit: Text {
+                text: "Leave secret empty to keep existing credentials.";
+                color: #6b7280;
+                font-size: 11px;
+            }
+
+            if error-msg != "": Text {
+                text: root.error-msg;
+                color: #f87171;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: saving ? "Saving..." : "Save";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    enabled: !saving;
+                    clicked => { root.save(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Cancel";
+                    bg: #374151;
+                    hover-bg: #4b5563;
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+    }
+}
+
+export component HostKeyModal inherits Rectangle {
+    in property <string> host-port;
+    in property <string> stored-fp;
+    in property <string> received-fp;
+    callback trust-new-key();
+    callback reject-key();
+
+    background: #000000b0;
+    TouchArea { }
+
+    Rectangle {
+        width: 460px;
+        height: 310px;
+        background: #1f2937;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #f59e0b;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+
+            Text {
+                text: "⚠ SSH Host Key Mismatch";
+                color: #fbbf24;
+                font-size: 15px;
+                font-weight: 700;
+            }
+
+            Text {
+                text: "The host key for " + root.host-port + " has changed.";
+                color: #f3f4f6;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+
+            Rectangle {
+                background: #111827;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: #374151;
+                height: 98px;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 4px;
+                    Text { text: "Stored fingerprint:"; color: #9ca3af; font-size: 11px; }
+                    Text { text: root.stored-fp; color: #e5e7eb; font-size: 11px; font-family: "Menlo"; }
+                    Text { text: "Received fingerprint:"; color: #9ca3af; font-size: 11px; }
+                    Text { text: root.received-fp; color: #fca5a5; font-size: 11px; font-family: "Menlo"; }
+                }
+            }
+
+            Text {
+                text: "A changed host key may indicate a MITM attack. Only proceed if you know why the key changed (e.g. server rebuilt).";
+                color: #9ca3af;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Disconnect (safe)";
+                    bg: #374151;
+                    hover-bg: #4b5563;
+                    clicked => { root.reject-key(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Trust New Key";
+                    bg: #d97706;
+                    hover-bg: #b45309;
+                    clicked => { root.trust-new-key(); }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmModal inherits Rectangle {
+    in property <string> title: "Confirm";
+    in property <string> message;
+    in property <string> confirm-label: "Delete";
+    callback confirmed();
+    callback cancelled();
+
+    background: #00000099;
+    TouchArea { }
+
+    Rectangle {
+        width: 360px;
+        height: 165px;
+        background: #1f2937;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #374151;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            Text {
+                text: root.title;
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.message;
+                color: #d1d5db;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    label: "Cancel";
+                    bg: #374151;
+                    hover-bg: #4b5563;
+                    clicked => { root.cancelled(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    label: root.confirm-label;
+                    bg: #dc2626;
+                    hover-bg: #b91c1c;
+                    clicked => { root.confirmed(); }
+                }
+            }
+        }
+    }
+}
+
+export component PromptModal inherits Rectangle {
+    in property <string> title;
+    in property <string> placeholder;
+    in-out property <string> value;
+    callback submitted(string);
+    callback cancelled();
+
+    background: #00000099;
+    TouchArea { }
+
+    Rectangle {
+        width: 360px;
+        height: 155px;
+        background: #1f2937;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #374151;
+
+        VerticalLayout {
+            padding: 18px;
+            spacing: 12px;
+
+            Text {
+                text: root.title;
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: 600;
+            }
+
+            LineEdit {
+                text <=> root.value;
+                placeholder-text: root.placeholder;
+                font-size: 12px;
+                accepted => { root.submitted(root.value); }
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    label: "Cancel";
+                    bg: #374151;
+                    hover-bg: #4b5563;
+                    clicked => { root.cancelled(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 32px;
+                    label: "OK";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    clicked => { root.submitted(root.value); }
+                }
+            }
+        }
+    }
+}

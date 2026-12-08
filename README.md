@@ -1,0 +1,26 @@
+# Deployment Assistant (Rust + Slint)
+
+A lightweight, native macOS SSH/SFTP deployment assistant built with **Rust**, **Slint**, **russh**, **russh-sftp**, **vt100**, and **SQLite + Argon2id + AES-256-GCM**.
+
+## Key Improvements Over Electron Version
+- **Minimal resource footprint**: Native binary with Slint UI + custom GPU/CPU-rasterized VT100 terminal (no Chromium, no Node.js runtime).
+- **Zero external database requirement**: Embedded SQLite (`rusqlite` bundled) stored internally at `~/Library/Application Support/com.deployment-assistant.app/vault.db` (no PostgreSQL installation or daemon needed).
+- **Encrypted internal secret storage**:
+  - App storage directory restricted to `0700` and `vault.db` restricted to `0600` (owner-only).
+  - Master password key derivation via **Argon2id** (64 MiB, 3 iterations) with a 32-byte random salt.
+  - All server credentials encrypted with **AES-256-GCM** using unique 96-bit random nonces and row-bound AAD (`server:<id>`).
+  - Session key wrapped in `Zeroizing<[u8; 32]>` and wiped from memory on lock or exit.
+  - SQLite `PRAGMA secure_delete = ON` overwrites deleted records.
+
+## Features
+- **Master Password Lock / Unlock** (first-run setup + instant vault lock button)
+- **Projects & Server Manager** (grouped collapsible projects, color badges, search, copy IP, add/edit/delete, password or private key auth with native file picker)
+- **Native SSH Terminal** (multiple tabs, VT100/xterm-256color parsing, 5,000-line scrollback, mouse text selection + Cmd+C/V copy/paste, Cmd+F search, Clear / Ctrl+C / Ctrl+Z, TOFU host-key verification with mismatch warning modal)
+- **Per-Server Command Playbook** (groups & steps, run individual step or full group, reorder up/down, edit/delete, execution history logging)
+- **Dual-Pane SFTP Browser** (local ↔ remote file navigation, search, sort, upload/download batches with progress bar & cancel, create folder, rename, delete, saved folder mappings, and local/SSH mapping playbook steps)
+
+## Build & Run
+```bash
+cargo build --release
+cargo run --release
+```
