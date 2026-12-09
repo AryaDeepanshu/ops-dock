@@ -1,4 +1,4 @@
-import { LineEdit, TextEdit, ComboBox, CheckBox, ListView, ScrollView } from "std-widgets.slint";
+import { LineEdit, ComboBox, CheckBox, ListView, ScrollView } from "std-widgets.slint";
 import {
     ProjectData,
     ServerData,
@@ -19,7 +19,10 @@ import {
     HostKeyModal,
     ConfirmModal,
     PromptModal,
-    ImportElectronModal
+    ImportElectronModal,
+    ProjectFormModal,
+    CommandFormModal,
+    MappingStepFormModal
 } from "modals.slint";
 
 component FilePane inherits Rectangle {
@@ -131,7 +134,7 @@ component FilePane inherits Rectangle {
 
         // Search & sort
         Rectangle {
-            height: 40px;
+            height: 42px;
             background: #111827;
             HorizontalLayout {
                 padding: 5px;
@@ -306,9 +309,10 @@ export component AppWindow inherits Window {
     // ── Sidebar / Projects / Servers ──
     in-out property <bool> sidebar-collapsed: false;
     in-out property <string> server-search;
-    in-out property <bool> show-new-project: false;
+    in-out property <bool> show-project-modal: false;
     in-out property <string> new-project-name;
     in-out property <int> new-project-color-idx: 0;
+    in-out property <string> project-modal-error;
     in property <[string]> preset-colors: ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#ef4444", "#06b6d4", "#f97316", "#ec4899"];
     in property <[ServerData]> sidebar-items;
     in property <string> active-tab-id;
@@ -317,6 +321,7 @@ export component AppWindow inherits Window {
     callback server-search-changed(string);
     callback toggle-project-collapse(string);
     callback delete-project(string);
+    callback open-add-project();
     callback create-project();
     callback open-add-server();
     callback open-edit-server(string);
@@ -327,6 +332,7 @@ export component AppWindow inherits Window {
     // ── Open Tabs & Panel Switching ──
     in property <[TabData]> open-tabs;
     in-out property <string> active-panel: "terminal";
+    in-out property <bool> show-playbook: true;
     callback activate-tab(string);
     callback close-tab(string);
     callback switch-panel(string);
@@ -361,15 +367,14 @@ export component AppWindow inherits Window {
 
     // ── Command Playbook (Right Sidebar) ──
     in property <[CommandRow]> playbook-rows;
-    in-out property <bool> show-new-cmd-group: false;
-    in-out property <string> new-cmd-group-label;
     in-out property <bool> show-cmd-step-form: false;
     in-out property <string> cmd-step-form-title;
     in-out property <string> cmd-step-label;
     in-out property <string> cmd-step-script;
     in-out property <bool> cmd-step-is-group-edit: false;
+    in-out property <string> cmd-modal-error;
     callback toggle-cmd-group(string);
-    callback create-cmd-group();
+    callback open-add-cmd-group();
     callback open-add-cmd-step(string);
     callback open-edit-cmd(string);
     callback save-cmd-form();
@@ -417,14 +422,13 @@ export component AppWindow inherits Window {
 
     in-out property <bool> show-mapping-playbook: false;
     in property <[MappingStepRow]> mapping-step-rows;
-    in-out property <bool> show-new-mstep-group: false;
-    in-out property <string> new-mstep-group-label;
     in-out property <bool> show-mstep-form: false;
     in-out property <string> mstep-form-title;
     in-out property <string> mstep-label;
     in-out property <string> mstep-script;
     in-out property <int> mstep-ctx-idx: 0;
     in-out property <bool> mstep-is-group-edit: false;
+    in-out property <string> mstep-modal-error;
 
     callback sftp-retry();
     callback sftp-select-mapping(int);
@@ -456,7 +460,7 @@ export component AppWindow inherits Window {
     callback sftp-download();
     callback sftp-cancel-transfer();
     callback toggle-mstep-group(string);
-    callback create-mstep-group();
+    callback open-add-mstep-group();
     callback open-add-mstep(string);
     callback open-edit-mstep(string);
     callback save-mstep-form();
@@ -705,7 +709,7 @@ export component AppWindow inherits Window {
                             has-icon: true;
                             icon: @image-url("icons/folder-plus.svg");
                             label: "Project";
-                            clicked => { root.show-new-project = !root.show-new-project; }
+                            clicked => { root.open-add-project(); }
                         }
                         ToolBtn {
                             horizontal-stretch: 1;
@@ -764,64 +768,6 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // Inline New Project Form
-                if show-new-project && !sidebar-collapsed: Rectangle {
-                    height: 102px;
-                    background: #151d2e;
-                    VerticalLayout {
-                        padding: 10px;
-                        spacing: 8px;
-                        LineEdit {
-                            text <=> root.new-project-name;
-                            placeholder-text: "Project name";
-                            font-size: 12px;
-                            accepted => { root.create-project(); }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            for c[idx] in preset-colors: Rectangle {
-                                width: 18px;
-                                height: 18px;
-                                border-radius: 9px;
-                                border-width: new-project-color-idx == idx ? 2px : 0px;
-                                border-color: #ffffff;
-                                background: idx == 0 ? #3b82f6
-                                          : idx == 1 ? #10b981
-                                          : idx == 2 ? #8b5cf6
-                                          : idx == 3 ? #f59e0b
-                                          : idx == 4 ? #ef4444
-                                          : idx == 5 ? #06b6d4
-                                          : idx == 6 ? #f97316
-                                          : #ec4899;
-                                TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => { root.new-project-color-idx = idx; }
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            ToolBtn {
-                                horizontal-stretch: 1;
-                                label: "Cancel";
-                                clicked => { root.show-new-project = false; }
-                            }
-                            ToolBtn {
-                                horizontal-stretch: 1;
-                                has-icon: true;
-                                icon: @image-url("icons/check.svg");
-                                icon-color: #ffffff;
-                                text-color: #ffffff;
-                                bg: #2563eb;
-                                hover-bg: #1d4ed8;
-                                border-col: #2563eb;
-                                label: "Create";
-                                clicked => { root.create-project(); }
-                            }
-                        }
-                    }
-                }
-
                 // Server List
                 if sidebar-items.length == 0 && !sidebar-collapsed: VerticalLayout {
                     vertical-stretch: 1;
@@ -848,8 +794,18 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     for item in sidebar-items: Rectangle {
                         height: sidebar-collapsed
-                            ? (item.is_header ? 8px : 48px)
+                            ? (item.is_header ? 10px : 48px)
                             : (item.is_header ? 30px : 48px);
+                        clip: true;
+
+                        // Collapsed divider between project groups
+                        if sidebar-collapsed && item.is_header: Rectangle {
+                            width: 28px;
+                            height: 1px;
+                            x: 16px;
+                            y: 5px;
+                            background: #243044;
+                        }
 
                         // Collapsed badge mode
                         if sidebar-collapsed && !item.is_header: Rectangle {
@@ -857,14 +813,15 @@ export component AppWindow inherits Window {
                             height: 38px;
                             x: 11px;
                             y: 5px;
-                            border-radius: 9px;
+                            border-radius: 10px;
                             border-width: active-tab-id == item.id ? 2px : 1px;
-                            border-color: active-tab-id == item.id ? #ffffff : #243044;
-                            background: item.project_id == "" ? #334155 : #2563eb;
+                            border-color: active-tab-id == item.id ? #ffffff : #2b3952;
+                            background: item.project_color_val;
+                            clip: true;
                             Text {
-                                text: item.label;
+                                text: item.initial;
                                 color: #ffffff;
-                                font-size: 13px;
+                                font-size: 14px;
                                 font-weight: 700;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -902,7 +859,7 @@ export component AppWindow inherits Window {
                                         height: 7px;
                                         y: 11px;
                                         border-radius: 4px;
-                                        background: item.id == "__ungrouped__" ? #64748b : #3b82f6;
+                                        background: item.project_color_val;
                                     }
                                 }
                                 Text {
@@ -1076,12 +1033,12 @@ export component AppWindow inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
 
-                    // Segmented Panel Switcher in header bar when tab is active
+                    // Segmented Panel Switcher + Playbook Toggle in header bar when tab is active
                     if active-tab-id != "": HorizontalLayout {
                         padding-right: 10px;
                         padding-top: 6px;
                         padding-bottom: 6px;
-                        spacing: 4px;
+                        spacing: 5px;
                         ToolBtn {
                             has-icon: true;
                             icon: @image-url("icons/terminal.svg");
@@ -1095,6 +1052,14 @@ export component AppWindow inherits Window {
                             label: "SFTP";
                             active: active-panel == "sftp";
                             clicked => { root.switch-panel("sftp"); }
+                        }
+                        Rectangle { width: 4px; }
+                        ToolBtn {
+                            has-icon: true;
+                            icon: @image-url("icons/panel-right.svg");
+                            label: show-playbook ? "Hide Playbook" : "Playbook";
+                            active: show-playbook;
+                            clicked => { root.show-playbook = !root.show-playbook; }
                         }
                     }
                 }
@@ -1607,7 +1572,7 @@ export component AppWindow inherits Window {
                                     icon-color: #60a5fa;
                                     text-color: #93c5fd;
                                     label: "Group";
-                                    clicked => { root.show-new-mstep-group = !root.show-new-mstep-group; }
+                                    clicked => { root.open-add-mstep-group(); }
                                 }
                             }
                         }
@@ -1616,53 +1581,7 @@ export component AppWindow inherits Window {
                             height: 190px;
                             background: #0b0f17;
                             VerticalLayout {
-                                if show-new-mstep-group: Rectangle {
-                                    height: 40px;
-                                    background: #151d2e;
-                                    HorizontalLayout {
-                                        padding: 5px;
-                                        spacing: 6px;
-                                        LineEdit {
-                                            horizontal-stretch: 1;
-                                            text <=> root.new-mstep-group-label;
-                                            placeholder-text: "Group name (e.g. Build, Deploy)";
-                                            font-size: 11px;
-                                            accepted => { root.create-mstep-group(); }
-                                        }
-                                        ToolBtn {
-                                            label: "Add";
-                                            bg: #2563eb;
-                                            text-color: #ffffff;
-                                            border-col: #2563eb;
-                                            clicked => { root.create-mstep-group(); }
-                                        }
-                                    }
-                                }
-
-                                if show-mstep-form: Rectangle {
-                                    height: mstep-is-group-edit ? 76px : 138px;
-                                    background: #151d2e;
-                                    VerticalLayout {
-                                        padding: 8px;
-                                        spacing: 6px;
-                                        Text { text: root.mstep-form-title; color: #93c5fd; font-size: 11px; font-weight: 600; }
-                                        LineEdit { text <=> root.mstep-label; placeholder-text: "Name"; font-size: 11px; }
-                                        if !mstep-is-group-edit: LineEdit { text <=> root.mstep-script; placeholder-text: "Shell command or script..."; font-size: 11px; }
-                                        HorizontalLayout {
-                                            spacing: 6px;
-                                            if !mstep-is-group-edit: ComboBox {
-                                                width: 110px;
-                                                model: ["Local", "SSH"];
-                                                current-index <=> root.mstep-ctx-idx;
-                                            }
-                                            ToolBtn { label: "Save"; bg: #2563eb; text-color: #ffffff; border-col: #2563eb; clicked => { root.save-mstep-form(); } }
-                                            ToolBtn { label: "Cancel"; clicked => { root.cancel-mstep-form(); } }
-                                            Rectangle { horizontal-stretch: 1; }
-                                        }
-                                    }
-                                }
-
-                                if !show-mstep-form && mapping-step-rows.length == 0: Text {
+                                if mapping-step-rows.length == 0: Text {
                                     text: "No steps yet — click + Group to create one";
                                     color: #475569;
                                     font-size: 12px;
@@ -1671,7 +1590,7 @@ export component AppWindow inherits Window {
                                     vertical-stretch: 1;
                                 }
 
-                                if !show-mstep-form && mapping-step-rows.length > 0: ListView {
+                                if mapping-step-rows.length > 0: ListView {
                                     vertical-stretch: 1;
                                     for row in mapping-step-rows: Rectangle {
                                         height: row.is_group ? 32px : 40px;
@@ -1787,8 +1706,8 @@ export component AppWindow inherits Window {
                 }
 
                 // ── RIGHT SIDEBAR: COMMAND PLAYBOOK ──
-                if active-tab-id != "": Rectangle { width: 1px; background: #243044; }
-                if active-tab-id != "": Rectangle {
+                if active-tab-id != "" && show-playbook: Rectangle { width: 1px; background: #243044; }
+                if active-tab-id != "" && show-playbook: Rectangle {
                     width: 274px;
                     background: #111827;
 
@@ -1812,85 +1731,18 @@ export component AppWindow inherits Window {
                                     padding-bottom: 6px;
                                     ToolBtn {
                                         has-icon: true;
-                                        icon: show-new-cmd-group ? @image-url("icons/x.svg") : @image-url("icons/plus.svg");
-                                        icon-color: show-new-cmd-group ? #f87171 : #60a5fa;
-                                        text-color: show-new-cmd-group ? #fca5a5 : #93c5fd;
-                                        label: show-new-cmd-group ? "Cancel" : "Group";
-                                        clicked => { root.show-new-cmd-group = !root.show-new-cmd-group; }
+                                        icon: @image-url("icons/plus.svg");
+                                        icon-color: #60a5fa;
+                                        text-color: #93c5fd;
+                                        label: "Group";
+                                        clicked => { root.open-add-cmd-group(); }
                                     }
                                 }
                             }
                         }
                         Rectangle { height: 1px; background: #243044; }
 
-                        if show-new-cmd-group: Rectangle {
-                            height: 44px;
-                            background: #151d2e;
-                            HorizontalLayout {
-                                padding: 6px;
-                                spacing: 6px;
-                                LineEdit {
-                                    horizontal-stretch: 1;
-                                    text <=> root.new-cmd-group-label;
-                                    placeholder-text: "Group name (e.g. Deploy)";
-                                    font-size: 11px;
-                                    accepted => { root.create-cmd-group(); }
-                                }
-                                ToolBtn {
-                                    has-icon: true;
-                                    icon: @image-url("icons/check.svg");
-                                    icon-color: #ffffff;
-                                    text-color: #ffffff;
-                                    bg: #2563eb;
-                                    hover-bg: #1d4ed8;
-                                    border-col: #2563eb;
-                                    label: "Add";
-                                    clicked => { root.create-cmd-group(); }
-                                }
-                            }
-                        }
-
-                        if show-cmd-step-form: Rectangle {
-                            height: cmd-step-is-group-edit ? 112px : 194px;
-                            background: #151d2e;
-                            VerticalLayout {
-                                padding: 10px;
-                                spacing: 7px;
-                                Text { text: root.cmd-step-form-title; color: #93c5fd; font-size: 11px; font-weight: 600; }
-                                LineEdit {
-                                    text <=> root.cmd-step-label;
-                                    placeholder-text: "Step or group name";
-                                    font-size: 12px;
-                                }
-                                if !cmd-step-is-group-edit: TextEdit {
-                                    vertical-stretch: 1;
-                                    text <=> root.cmd-step-script;
-                                    font-size: 11px;
-                                }
-                                HorizontalLayout {
-                                    spacing: 6px;
-                                    ToolBtn {
-                                        horizontal-stretch: 1;
-                                        label: "Cancel";
-                                        clicked => { root.cancel-cmd-form(); }
-                                    }
-                                    ToolBtn {
-                                        horizontal-stretch: 1;
-                                        has-icon: true;
-                                        icon: @image-url("icons/check.svg");
-                                        icon-color: #ffffff;
-                                        text-color: #ffffff;
-                                        bg: #2563eb;
-                                        hover-bg: #1d4ed8;
-                                        border-col: #2563eb;
-                                        label: "Save";
-                                        clicked => { root.save-cmd-form(); }
-                                    }
-                                }
-                            }
-                        }
-
-                        if !show-cmd-step-form && playbook-rows.length == 0: Text {
+                        if playbook-rows.length == 0: Text {
                             text: "No groups yet — click + Group";
                             color: #64748b;
                             font-size: 12px;
@@ -1899,7 +1751,7 @@ export component AppWindow inherits Window {
                             vertical-stretch: 1;
                         }
 
-                        if !show-cmd-step-form && playbook-rows.length > 0: ListView {
+                        if playbook-rows.length > 0: ListView {
                             vertical-stretch: 1;
                             for row in playbook-rows: Rectangle {
                                 height: row.is_group ? 36px : 48px;
@@ -2038,5 +1890,41 @@ export component AppWindow inherits Window {
         browse-file => { root.imp-browse-file(); }
         submit => { root.imp-submit(); }
         cancel => { root.imp-cancel(); }
+    }
+
+    if show-project-modal: ProjectFormModal {
+        width: 100%;
+        height: 100%;
+        name <=> root.new-project-name;
+        color-idx <=> root.new-project-color-idx;
+        preset-colors: root.preset-colors;
+        error-msg <=> root.project-modal-error;
+        submit => { root.create-project(); }
+        cancel => { root.show-project-modal = false; }
+    }
+
+    if show-cmd-step-form: CommandFormModal {
+        width: 100%;
+        height: 100%;
+        title: root.cmd-step-form-title;
+        is-group: root.cmd-step-is-group-edit;
+        label <=> root.cmd-step-label;
+        script <=> root.cmd-step-script;
+        error-msg <=> root.cmd-modal-error;
+        save => { root.save-cmd-form(); }
+        cancel => { root.cancel-cmd-form(); }
+    }
+
+    if show-mstep-form: MappingStepFormModal {
+        width: 100%;
+        height: 100%;
+        title: root.mstep-form-title;
+        is-group: root.mstep-is-group-edit;
+        label <=> root.mstep-label;
+        script <=> root.mstep-script;
+        ctx-idx <=> root.mstep-ctx-idx;
+        error-msg <=> root.mstep-modal-error;
+        save => { root.save-mstep-form(); }
+        cancel => { root.cancel-mstep-form(); }
     }
 }

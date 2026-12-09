@@ -100,6 +100,9 @@ pub struct TerminalTabState {
     #[allow(dead_code)]
     pub raw_transcript: Vec<u8>,
     pending_esc: Vec<u8>,
+    /// Incremental lowercase cache of scrollback lines `0..sb_indexed` for sub-ms search.
+    sb_lines_lower: Vec<String>,
+    sb_indexed: usize,
     pub conn_state: TermConnState,
     pub status_message: String,
     pub cols: u16,
@@ -107,7 +110,7 @@ pub struct TerminalTabState {
     pub scroll_offset: usize,
     pub selection: Option<((u16, u16), (u16, u16))>,
     pub search_query: String,
-    /// Matches stored as (global_line_index_from_oldest_scrollback, char_col)
+    /// Sorted matches as (global_line_index_from_oldest_scrollback, char_col)
     pub search_matches: Vec<(usize, usize)>,
     pub active_match_idx: usize,
     pub dirty: bool,
@@ -126,6 +129,8 @@ impl TerminalTabState {
             parser,
             raw_transcript: init_msg.to_vec(),
             pending_esc: Vec::new(),
+            sb_lines_lower: Vec::new(),
+            sb_indexed: 0,
             conn_state: TermConnState::Connecting,
             status_message: "Connecting...".to_string(),
             cols: 110,
@@ -137,6 +142,14 @@ impl TerminalTabState {
             active_match_idx: 0,
             dirty: true,
         }
+    }
+
+    pub fn is_alternate_screen(&self) -> bool {
+        self.parser.screen().alternate_screen()
+    }
+
+    pub fn is_application_cursor(&self) -> bool {
+        self.parser.screen().application_cursor()
     }
 
     /// Process incoming SSH bytes while ensuring older terminal output is NEVER
@@ -152,7 +165,6 @@ impl TerminalTabState {
             v
         };
 
-        // Hold trailing incomplete CSI sequence if it could be `\x1b[2J` or `\x1b[3J`
         for suffix in [&b"\x1b"[..], b"\x1b[", b"\x1b[2", b"\x1b[3"] {
             if combined.ends_with(suffix) {
                 let keep = combined.len() - suffix.len();
@@ -161,12 +173,14 @@ impl TerminalTabState {
             }
         }
 
-        // Feed slices, stripping `\x1b[3J` and converting primary-screen `\x1b[2J`
-        // into newlines so prior lines scroll cleanly into scrollback instead of vanishing.
         let mut i = 0;
         let mut chunk_start = 0;
         while i < combined.len() {
-            if i + 4 <= combined.len() && combined[i] == 0x1b && combined[i + 1] == b'[' && combined[i + 3] == b'J' {
+            if i + 4 <= combined.len()
+                && combined[i] == 0x1b
+                && combined[i + 1] == b'['
+                && combined[i + 3] == b'J'
+            {
                 if combined[i + 2] == b'3' {
                     if i > chunk_start {
                         self.parser.process(&combined[chunk_start..i]);
@@ -204,10 +218,45 @@ impl TerminalTabState {
         self.dirty = true;
     }
 
-    /// Push all currently visible primary-screen lines up into scrollback so nothing is lost.
+    /// Incrementally index any newly pushed scrollback rows so searches never
+    /// rescan old history with `set_scrollback`.
+    fn sync_scrollback_index(&mut self) {
+        let max_sb = self.parser.screen().scrollback_len();
+        if max_sb < self.sb_indexed {
+            self.sb_lines_lower.clear();
+            self.sb_indexed = 0;
+        }
+        if max_sb == self.sb_indexed {
+            return;
+        }
+
+        let saved_offset = self.scroll_offset;
+        let rows = self.rows as usize;
+        let cols = self.cols;
+        let mut cursor = self.sb_indexed;
+        while cursor < max_sb {
+            let offset = max_sb.saturating_sub(cursor);
+            self.parser.screen_mut().set_scrollback(offset);
+            let take = (max_sb - cursor).min(rows);
+            let page: Vec<String> = self
+                .parser
+                .screen()
+                .rows(0, cols)
+                .take(take)
+                .map(|r| r.trim_end().to_lowercase())
+                .collect();
+            cursor += page.len();
+            self.sb_lines_lower.extend(page);
+            if take == 0 {
+                break;
+            }
+        }
+        self.sb_indexed = self.sb_lines_lower.len();
+        self.parser.screen_mut().set_scrollback(saved_offset);
+    }
+
     fn push_viewport_to_scrollback(&mut self) {
         let rows = self.rows as usize;
-        // Move to bottom of viewport and emit `rows` newlines, then home cursor.
         let mut seq = Vec::with_capacity(rows * 2 + 12);
         seq.extend_from_slice(format!("\x1b[{};1H", self.rows).as_bytes());
         for _ in 0..rows {
@@ -217,7 +266,13 @@ impl TerminalTabState {
         self.parser.process(&seq);
     }
 
-    pub fn resize_px(&mut self, width_px: f32, height_px: f32, font: &TerminalFont, scale: f32) -> Option<(u16, u16)> {
+    pub fn resize_px(
+        &mut self,
+        width_px: f32,
+        height_px: f32,
+        font: &TerminalFont,
+        scale: f32,
+    ) -> Option<(u16, u16)> {
         if width_px <= 20.0 || height_px <= 20.0 {
             return None;
         }
@@ -232,13 +287,15 @@ impl TerminalTabState {
                 self.parser.set_size(r, c);
             }
             self.scroll_offset = self.parser.screen().scrollback();
+            // Reflow/resize changes scrollback line wrapping; invalidate incremental index
+            self.sb_lines_lower.clear();
+            self.sb_indexed = 0;
             self.dirty = true;
             return Some((new_cols, new_rows));
         }
         None
     }
 
-    /// Visual clear: scrolls current viewport into scrollback so older session output NEVER vanishes.
     pub fn clear_viewport_preserving_history(&mut self) {
         if !self.parser.screen().alternate_screen() {
             self.push_viewport_to_scrollback();
@@ -275,7 +332,6 @@ impl TerminalTabState {
         }
     }
 
-    /// Extract all lines from oldest scrollback through the live screen as plain text.
     pub fn export_full_text(&mut self) -> String {
         let saved_offset = self.scroll_offset;
         let max_sb = self.parser.screen().scrollback_len();
@@ -284,16 +340,11 @@ impl TerminalTabState {
         let total_lines = max_sb + rows;
         let mut lines: Vec<String> = Vec::with_capacity(total_lines);
 
-        // Read in viewport-sized pages from oldest scrollback (`offset = max_sb`) down to `0`
         let mut cursor_top = 0usize;
         while cursor_top < total_lines {
             let offset = max_sb.saturating_sub(cursor_top);
             self.parser.screen_mut().set_scrollback(offset);
-            let page_rows: Vec<String> = self
-                .parser
-                .screen()
-                .rows(0, cols)
-                .collect();
+            let page_rows: Vec<String> = self.parser.screen().rows(0, cols).collect();
             let skip = if cursor_top > max_sb { cursor_top - max_sb } else { 0 };
             for r in page_rows.into_iter().skip(skip) {
                 lines.push(r.trim_end().to_string());
@@ -304,7 +355,6 @@ impl TerminalTabState {
             }
         }
 
-        // Restore user's scroll position
         self.parser.screen_mut().set_scrollback(saved_offset);
 
         while lines.last().is_some_and(|l| l.is_empty()) {
@@ -314,47 +364,63 @@ impl TerminalTabState {
     }
 
     pub fn update_search(&mut self, query: &str) {
+        let prev_query = self.search_query.clone();
         self.search_query = query.to_string();
-        self.search_matches.clear();
-        self.active_match_idx = 0;
         if query.is_empty() {
+            self.search_matches.clear();
+            self.active_match_idx = 0;
             self.dirty = true;
             return;
         }
 
-        let saved_offset = self.scroll_offset;
-        let max_sb = self.parser.screen().scrollback_len();
-        let rows = self.rows as usize;
-        let cols = self.cols;
-        let total_lines = max_sb + rows;
+        self.sync_scrollback_index();
         let q_lower = query.to_lowercase();
+        let max_sb = self.sb_lines_lower.len();
 
-        let mut cursor_top = 0usize;
-        while cursor_top < total_lines {
-            let offset = max_sb.saturating_sub(cursor_top);
-            self.parser.screen_mut().set_scrollback(offset);
-            let page_rows: Vec<String> = self.parser.screen().rows(0, cols).collect();
-            let skip = if cursor_top > max_sb { cursor_top - max_sb } else { 0 };
-            for line in page_rows.into_iter().skip(skip) {
-                let lower = line.to_lowercase();
-                let mut start = 0;
-                while let Some(pos) = lower[start..].find(&q_lower) {
-                    let char_col = lower[..start + pos].chars().count();
-                    self.search_matches.push((cursor_top, char_col));
-                    start += pos + q_lower.len().max(1);
+        // Collect current live viewport lines (just `rows` lines, usually ~32)
+        let saved_offset = self.scroll_offset;
+        if saved_offset != 0 {
+            self.parser.screen_mut().set_scrollback(0);
+        }
+        let live_lower: Vec<String> = self
+            .parser
+            .screen()
+            .rows(0, self.cols)
+            .map(|r| r.trim_end().to_lowercase())
+            .collect();
+        if saved_offset != 0 {
+            self.parser.screen_mut().set_scrollback(saved_offset);
+        }
+
+        // Fast incremental refinement when extending the previous non-empty query
+        let prev_lower = prev_query.to_lowercase();
+        let mut matches = Vec::new();
+        if !prev_lower.is_empty() && q_lower.starts_with(&prev_lower) && !self.search_matches.is_empty() {
+            let mut last_checked_row: Option<usize> = None;
+            for &(row_idx, _) in &self.search_matches {
+                if row_idx < max_sb && last_checked_row != Some(row_idx) {
+                    last_checked_row = Some(row_idx);
+                    find_matches_in_line(&self.sb_lines_lower[row_idx], row_idx, &q_lower, &mut matches);
                 }
-                cursor_top += 1;
-                if cursor_top >= total_lines {
-                    break;
-                }
+            }
+            for (r, line) in live_lower.iter().enumerate() {
+                find_matches_in_line(line, max_sb + r, &q_lower, &mut matches);
+            }
+        } else {
+            for (r, line) in self.sb_lines_lower.iter().enumerate() {
+                find_matches_in_line(line, r, &q_lower, &mut matches);
+            }
+            for (r, line) in live_lower.iter().enumerate() {
+                find_matches_in_line(line, max_sb + r, &q_lower, &mut matches);
             }
         }
 
-        self.parser.screen_mut().set_scrollback(saved_offset);
+        self.search_matches = matches;
         if !self.search_matches.is_empty() {
-            // Jump to the latest (most recent) match first
             self.active_match_idx = self.search_matches.len() - 1;
             self.scroll_to_active_match();
+        } else {
+            self.active_match_idx = 0;
         }
         self.dirty = true;
     }
@@ -436,10 +502,10 @@ impl TerminalTabState {
         let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(width as u32, height as u32);
         let pixels = buf.make_mut_slice();
 
-        let default_bg = Rgba8Pixel::new(11, 15, 23, 255); // #0b0f17 deep obsidian
-        let default_fg = Rgba8Pixel::new(229, 231, 235, 255); // #e5e7eb
-        let cursor_bg = Rgba8Pixel::new(96, 165, 250, 255); // #60a5fa
-        let select_bg = Rgba8Pixel::new(55, 65, 81, 255); // #374151
+        let default_bg = Rgba8Pixel::new(11, 15, 23, 255);
+        let default_fg = Rgba8Pixel::new(229, 231, 235, 255);
+        let cursor_bg = Rgba8Pixel::new(96, 165, 250, 255);
+        let select_bg = Rgba8Pixel::new(55, 65, 81, 255);
         let match_bg = Rgba8Pixel::new(71, 85, 105, 255);
         let active_match_bg = Rgba8Pixel::new(37, 99, 235, 255);
 
@@ -448,9 +514,23 @@ impl TerminalTabState {
         let screen = self.parser.screen();
         let max_sb = screen.scrollback_len();
         let top_global_line = max_sb.saturating_sub(self.scroll_offset);
+        let end_global_line = top_global_line + rows;
         let (cur_r, cur_c) = screen.cursor_position();
         let show_cursor = !screen.hide_cursor() && self.scroll_offset == 0;
         let q_len = self.search_query.chars().count();
+
+        // Binary-search only the search matches inside the currently visible rows
+        let vis_match_slice = if q_len > 0 && !self.search_matches.is_empty() {
+            let start = self
+                .search_matches
+                .partition_point(|&(mr, _)| mr < top_global_line);
+            let end = self
+                .search_matches
+                .partition_point(|&(mr, _)| mr < end_global_line);
+            (start, &self.search_matches[start..end])
+        } else {
+            (0, &[][..])
+        };
 
         let sel_norm = self.selection.and_then(|(a, b)| {
             if a == b {
@@ -464,6 +544,11 @@ impl TerminalTabState {
 
         for r in 0..rows {
             let global_r = top_global_line + r;
+            // Slice visible matches for just this single row
+            let row_m_start = vis_match_slice.1.partition_point(|&(mr, _)| mr < global_r);
+            let row_m_end = vis_match_slice.1.partition_point(|&(mr, _)| mr <= global_r);
+            let row_matches = &vis_match_slice.1[row_m_start..row_m_end];
+
             for c in 0..cols {
                 let cell = screen.cell(r as u16, c as u16);
                 let (mut fg, mut bg, bold, underline, inverse, contents) = match cell {
@@ -486,7 +571,6 @@ impl TerminalTabState {
                     fg = Rgba8Pixel::new(255, 255, 255, 255);
                 }
 
-                // Selection highlight
                 if let Some((s, e)) = sel_norm {
                     let pos = (r as u16, c as u16);
                     if pos >= s && pos <= e {
@@ -494,11 +578,11 @@ impl TerminalTabState {
                     }
                 }
 
-                // Full-scrollback search highlight
-                if q_len > 0 {
-                    for (m_idx, &(mr, mc)) in self.search_matches.iter().enumerate() {
-                        if mr == global_r && c >= mc && c < mc + q_len {
-                            bg = if m_idx == self.active_match_idx {
+                if q_len > 0 && !row_matches.is_empty() {
+                    for (local_i, &(_mr, mc)) in row_matches.iter().enumerate() {
+                        if c >= mc && c < mc + q_len {
+                            let global_idx = vis_match_slice.0 + row_m_start + local_i;
+                            bg = if global_idx == self.active_match_idx {
                                 active_match_bg
                             } else {
                                 match_bg
@@ -508,7 +592,6 @@ impl TerminalTabState {
                     }
                 }
 
-                // Cursor
                 let is_cursor = show_cursor && r == cur_r as usize && c == cur_c as usize;
                 if is_cursor {
                     bg = cursor_bg;
@@ -569,6 +652,24 @@ impl TerminalTabState {
 }
 
 #[inline]
+fn find_matches_in_line(line: &str, row_idx: usize, q_lower: &str, out: &mut Vec<(usize, usize)>) {
+    if line.len() < q_lower.len() {
+        return;
+    }
+    let mut start = 0;
+    while let Some(pos) = line[start..].find(q_lower) {
+        let byte_pos = start + pos;
+        let char_col = if line.is_ascii() {
+            byte_pos
+        } else {
+            line[..byte_pos].chars().count()
+        };
+        out.push((row_idx, char_col));
+        start = byte_pos + q_lower.len().max(1);
+    }
+}
+
+#[inline]
 fn blend_rgb(bg: Rgba8Pixel, fg: Rgba8Pixel, alpha: u8) -> Rgba8Pixel {
     if alpha == 255 {
         return fg;
@@ -593,22 +694,22 @@ fn vt_color_to_rgb(c: vt100::Color, default: Rgba8Pixel, is_fg: bool) -> Rgba8Pi
 
 fn ansi_256_color(idx: u8, _is_fg: bool) -> Rgba8Pixel {
     const ANSI_16: [(u8, u8, u8); 16] = [
-        (11, 15, 23),    // 0 black
-        (239, 68, 68),   // 1 red
-        (34, 197, 94),   // 2 green
-        (234, 179, 8),   // 3 yellow
-        (59, 130, 246),  // 4 blue
-        (168, 85, 247),  // 5 magenta
-        (6, 182, 212),   // 6 cyan
-        (229, 231, 235), // 7 white
-        (107, 114, 128), // 8 bright black
-        (248, 113, 113), // 9 bright red
-        (74, 222, 128),  // 10 bright green
-        (250, 204, 21),  // 11 bright yellow
-        (96, 165, 250),  // 12 bright blue
-        (192, 132, 252), // 13 bright magenta
-        (34, 211, 238),  // 14 bright cyan
-        (255, 255, 255), // 15 bright white
+        (11, 15, 23),
+        (239, 68, 68),
+        (34, 197, 94),
+        (234, 179, 8),
+        (59, 130, 246),
+        (168, 85, 247),
+        (6, 182, 212),
+        (229, 231, 235),
+        (107, 114, 128),
+        (248, 113, 113),
+        (74, 222, 128),
+        (250, 204, 21),
+        (96, 165, 250),
+        (192, 132, 252),
+        (34, 211, 238),
+        (255, 255, 255),
     ];
     if idx < 16 {
         let (r, g, b) = ANSI_16[idx as usize];
@@ -627,43 +728,146 @@ fn ansi_256_color(idx: u8, _is_fg: bool) -> Rgba8Pixel {
 }
 
 /// Convert a Slint KeyEvent into terminal byte sequence.
-pub fn key_event_to_bytes(text: &str, ctrl: bool, alt: bool, meta: bool) -> Option<Vec<u8>> {
+/// Supports macOS Option+Left/Right (word jump), Command+Left/Right (line start/end),
+/// Option+Backspace / Command+Backspace in normal terminal mode while keeping
+/// alternate-screen / full-screen TUI apps (like `nano`, `vim`, `htop`) unaffected.
+pub fn key_event_to_bytes(
+    text: &str,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+    alt_screen: bool,
+    app_cursor: bool,
+) -> Option<Vec<u8>> {
     use slint::platform::Key;
 
-    let seq: Option<&[u8]> = match text.chars().next() {
-        Some(ch) if ch == char::from(Key::Return) => Some(b"\r"),
-        Some(ch) if ch == char::from(Key::Backspace) => Some(b"\x7f"),
-        Some(ch) if ch == char::from(Key::Tab) => Some(b"\t"),
-        Some(ch) if ch == char::from(Key::Escape) => Some(b"\x1b"),
-        Some(ch) if ch == char::from(Key::UpArrow) => Some(b"\x1b[A"),
-        Some(ch) if ch == char::from(Key::DownArrow) => Some(b"\x1b[B"),
-        Some(ch) if ch == char::from(Key::RightArrow) => Some(b"\x1b[C"),
-        Some(ch) if ch == char::from(Key::LeftArrow) => Some(b"\x1b[D"),
-        Some(ch) if ch == char::from(Key::Home) => Some(b"\x1b[H"),
-        Some(ch) if ch == char::from(Key::End) => Some(b"\x1b[F"),
-        Some(ch) if ch == char::from(Key::PageUp) => Some(b"\x1b[5~"),
-        Some(ch) if ch == char::from(Key::PageDown) => Some(b"\x1b[6~"),
-        Some(ch) if ch == char::from(Key::Delete) => Some(b"\x1b[3~"),
-        Some(ch) if ch == char::from(Key::Insert) => Some(b"\x1b[2~"),
-        Some(ch) if ch == char::from(Key::F1) => Some(b"\x1bOP"),
-        Some(ch) if ch == char::from(Key::F2) => Some(b"\x1bOQ"),
-        Some(ch) if ch == char::from(Key::F3) => Some(b"\x1bOR"),
-        Some(ch) if ch == char::from(Key::F4) => Some(b"\x1bOS"),
-        Some(ch) if ch == char::from(Key::F5) => Some(b"\x1b[15~"),
-        Some(ch) if ch == char::from(Key::F6) => Some(b"\x1b[17~"),
-        Some(ch) if ch == char::from(Key::F7) => Some(b"\x1b[18~"),
-        Some(ch) if ch == char::from(Key::F8) => Some(b"\x1b[19~"),
-        Some(ch) if ch == char::from(Key::F9) => Some(b"\x1b[20~"),
-        Some(ch) if ch == char::from(Key::F10) => Some(b"\x1b[21~"),
-        Some(ch) if ch == char::from(Key::F11) => Some(b"\x1b[23~"),
-        Some(ch) if ch == char::from(Key::F12) => Some(b"\x1b[24~"),
-        _ => None,
-    };
-    if let Some(s) = seq {
-        return Some(s.to_vec());
-    }
-
     if let Some(ch) = text.chars().next() {
+        // Navigation keys with macOS Option / Command support
+        if ch == char::from(Key::LeftArrow) {
+            if !alt_screen {
+                if meta {
+                    return Some(b"\x01".to_vec()); // Ctrl+A (beginning of line)
+                }
+                if alt {
+                    return Some(b"\x1bb".to_vec()); // Meta+b (word backward)
+                }
+            } else {
+                if meta {
+                    return Some(b"\x1b[H".to_vec()); // Home in TUIs/nano
+                }
+                if alt {
+                    return Some(b"\x1b[1;3D".to_vec()); // Standard xterm Alt+Left
+                }
+            }
+            if ctrl {
+                return Some(b"\x1b[1;5D".to_vec());
+            }
+            return Some(if app_cursor { b"\x1bOD".to_vec() } else { b"\x1b[D".to_vec() });
+        }
+
+        if ch == char::from(Key::RightArrow) {
+            if !alt_screen {
+                if meta {
+                    return Some(b"\x05".to_vec()); // Ctrl+E (end of line)
+                }
+                if alt {
+                    return Some(b"\x1bf".to_vec()); // Meta+f (word forward)
+                }
+            } else {
+                if meta {
+                    return Some(b"\x1b[F".to_vec()); // End in TUIs/nano
+                }
+                if alt {
+                    return Some(b"\x1b[1;3C".to_vec()); // Standard xterm Alt+Right
+                }
+            }
+            if ctrl {
+                return Some(b"\x1b[1;5C".to_vec());
+            }
+            return Some(if app_cursor { b"\x1bOC".to_vec() } else { b"\x1b[C".to_vec() });
+        }
+
+        if ch == char::from(Key::UpArrow) {
+            if alt {
+                return Some(b"\x1b[1;3A".to_vec());
+            }
+            if ctrl {
+                return Some(b"\x1b[1;5A".to_vec());
+            }
+            return Some(if app_cursor { b"\x1bOA".to_vec() } else { b"\x1b[A".to_vec() });
+        }
+
+        if ch == char::from(Key::DownArrow) {
+            if alt {
+                return Some(b"\x1b[1;3B".to_vec());
+            }
+            if ctrl {
+                return Some(b"\x1b[1;5B".to_vec());
+            }
+            return Some(if app_cursor { b"\x1bOB".to_vec() } else { b"\x1b[B".to_vec() });
+        }
+
+        if ch == char::from(Key::Backspace) {
+            if !alt_screen {
+                if meta {
+                    return Some(b"\x15".to_vec()); // Ctrl+U (delete to line start)
+                }
+                if alt {
+                    return Some(b"\x1b\x7f".to_vec()); // Delete word backward
+                }
+            }
+            return Some(b"\x7f".to_vec());
+        }
+
+        let seq: Option<&[u8]> = if ch == char::from(Key::Return) {
+            Some(b"\r")
+        } else if ch == char::from(Key::Tab) {
+            Some(b"\t")
+        } else if ch == char::from(Key::Escape) {
+            Some(b"\x1b")
+        } else if ch == char::from(Key::Home) {
+            Some(b"\x1b[H")
+        } else if ch == char::from(Key::End) {
+            Some(b"\x1b[F")
+        } else if ch == char::from(Key::PageUp) {
+            Some(b"\x1b[5~")
+        } else if ch == char::from(Key::PageDown) {
+            Some(b"\x1b[6~")
+        } else if ch == char::from(Key::Delete) {
+            Some(b"\x1b[3~")
+        } else if ch == char::from(Key::Insert) {
+            Some(b"\x1b[2~")
+        } else if ch == char::from(Key::F1) {
+            Some(b"\x1bOP")
+        } else if ch == char::from(Key::F2) {
+            Some(b"\x1bOQ")
+        } else if ch == char::from(Key::F3) {
+            Some(b"\x1bOR")
+        } else if ch == char::from(Key::F4) {
+            Some(b"\x1bOS")
+        } else if ch == char::from(Key::F5) {
+            Some(b"\x1b[15~")
+        } else if ch == char::from(Key::F6) {
+            Some(b"\x1b[17~")
+        } else if ch == char::from(Key::F7) {
+            Some(b"\x1b[18~")
+        } else if ch == char::from(Key::F8) {
+            Some(b"\x1b[19~")
+        } else if ch == char::from(Key::F9) {
+            Some(b"\x1b[20~")
+        } else if ch == char::from(Key::F10) {
+            Some(b"\x1b[21~")
+        } else if ch == char::from(Key::F11) {
+            Some(b"\x1b[23~")
+        } else if ch == char::from(Key::F12) {
+            Some(b"\x1b[24~")
+        } else {
+            None
+        };
+        if let Some(s) = seq {
+            return Some(s.to_vec());
+        }
+
         if ctrl {
             let lower = ch.to_ascii_lowercase();
             if lower.is_ascii_lowercase() {
@@ -704,32 +908,64 @@ mod tests {
         let mut font = TerminalFont::load(24.0);
         let mut tab = TerminalTabState::new("srv-1".into(), "Test".into());
 
-        // Emit 500 lines (well beyond 32 visible rows)
         for idx in 1..=500 {
             tab.process_bytes(format!("line-{idx:04} deployed ok\r\n").as_bytes());
         }
-        // Simulate remote `clear` emitting CSI H + CSI 2 J + CSI 3 J
         tab.process_bytes(b"\x1b[H\x1b[2J\x1b[3Jafter-clear-line\r\n");
 
-        // Older lines must still exist in scrollback & full transcript
         assert!(tab.scrollback_len() >= 450);
         let full = tab.export_full_text();
         assert!(full.contains("line-0001 deployed ok"));
         assert!(full.contains("line-0500 deployed ok"));
         assert!(full.contains("after-clear-line"));
 
-        // Search must locate matches in old scrollback and jump there
         tab.update_search("line-0005");
         assert_eq!(tab.search_matches.len(), 1);
         assert!(tab.scroll_offset > 0);
 
-        // UI clear button preserves history too
+        // Incremental refinement search
+        tab.update_search("line-0005 ");
+        assert_eq!(tab.search_matches.len(), 1);
+
         tab.clear_viewport_preserving_history();
         assert!(tab.export_full_text().contains("line-0001 deployed ok"));
 
         let _img = tab.render_image(&mut font);
         assert!(!tab.dirty);
-        assert_eq!(key_event_to_bytes("c", true, false, false), Some(vec![0x03]));
-        assert_eq!(key_event_to_bytes("f", false, false, true), None);
+    }
+
+    #[test]
+    fn macos_cursor_jump_and_nano_keybindings() {
+        use slint::platform::Key;
+        let left: String = char::from(Key::LeftArrow).into();
+        let right: String = char::from(Key::RightArrow).into();
+
+        // Normal terminal: Option+Left/Right jumps word, Cmd+Left/Right jumps line
+        assert_eq!(
+            key_event_to_bytes(&left, false, true, false, false, false),
+            Some(b"\x1bb".to_vec())
+        );
+        assert_eq!(
+            key_event_to_bytes(&right, false, true, false, false, false),
+            Some(b"\x1bf".to_vec())
+        );
+        assert_eq!(
+            key_event_to_bytes(&left, false, false, true, false, false),
+            Some(b"\x01".to_vec())
+        );
+        assert_eq!(
+            key_event_to_bytes(&right, false, false, true, false, false),
+            Some(b"\x05".to_vec())
+        );
+
+        // Alternate screen (e.g. nano/vim): preserves standard TUI sequences & application cursor
+        assert_eq!(
+            key_event_to_bytes(&left, false, false, false, true, true),
+            Some(b"\x1bOD".to_vec())
+        );
+        assert_eq!(
+            key_event_to_bytes(&left, false, true, false, true, false),
+            Some(b"\x1b[1;3D".to_vec())
+        );
     }
 }

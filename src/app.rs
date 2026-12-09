@@ -60,12 +60,28 @@ enum PendingPrompt {
     RenameRemote(String),
 }
 
+fn parse_hex_color(hex: &str) -> slint::Color {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        ) {
+            return slint::Color::from_rgb_u8(r, g, b);
+        }
+    }
+    slint::Color::from_rgb_u8(0x47, 0x55, 0x69)
+}
+
 enum CmdFormMode {
+    AddGroup,
     AddStep { parent_id: String },
     Edit { id: String, is_group: bool },
 }
 
 enum MstepFormMode {
+    AddGroup,
     AddStep { parent_id: String },
     Edit { id: String, is_group: bool },
 }
@@ -450,11 +466,24 @@ impl AppController {
         }
         {
             let ctrl = ctrl.clone();
+            ui.on_open_add_project(move || {
+                let c = ctrl.borrow();
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_new_project_name("".into());
+                    win.set_new_project_color_idx(0);
+                    win.set_project_modal_error("".into());
+                    win.set_show_project_modal(true);
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
             ui.on_create_project(move || {
                 let mut c = ctrl.borrow_mut();
                 let Some(win) = c.ui.upgrade() else { return };
                 let name = win.get_new_project_name().to_string();
                 if name.trim().is_empty() {
+                    win.set_project_modal_error("Project name is required.".into());
                     return;
                 }
                 let colors = [
@@ -462,10 +491,16 @@ impl AppController {
                     "#ef4444", "#06b6d4", "#f97316", "#ec4899",
                 ];
                 let idx = (win.get_new_project_color_idx() as usize).min(colors.len() - 1);
-                if c.db.create_project(&name, colors[idx]).is_ok() {
-                    win.set_new_project_name("".into());
-                    win.set_show_new_project(false);
-                    c.reload_sidebar();
+                match c.db.create_project(name.trim(), colors[idx]) {
+                    Ok(_) => {
+                        win.set_new_project_name("".into());
+                        win.set_project_modal_error("".into());
+                        win.set_show_project_modal(false);
+                        c.reload_sidebar();
+                    }
+                    Err(e) => {
+                        win.set_project_modal_error(format!("{e}").into());
+                    }
                 }
             });
         }
@@ -662,20 +697,29 @@ impl AppController {
             let ctrl = ctrl.clone();
             ui.on_term_key_pressed(move |ev| {
                 let mut c = ctrl.borrow_mut();
-                if let Some(bytes) = key_event_to_bytes(&ev.text, ev.modifiers.control, ev.modifiers.alt, ev.modifiers.meta) {
-                    if let Some(sid) = c.active_tab_id.clone() {
-                        if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                if let Some(sid) = c.active_tab_id.clone() {
+                    if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                        let alt_screen = tab.is_alternate_screen();
+                        let app_cursor = tab.is_application_cursor();
+                        if let Some(bytes) = key_event_to_bytes(
+                            &ev.text,
+                            ev.modifiers.control,
+                            ev.modifiers.alt,
+                            ev.modifiers.meta,
+                            alt_screen,
+                            app_cursor,
+                        ) {
                             if tab.scroll_offset > 0 {
                                 tab.scroll_offset = 0;
                                 tab.parser.screen_mut().set_scrollback(0);
                                 tab.dirty = true;
                             }
                             tab.selection = None;
+                            let ssh = c.ssh.clone();
+                            c.rt.spawn(async move {
+                                ssh.write(&sid, bytes).await;
+                            });
                         }
-                        let ssh = c.ssh.clone();
-                        c.rt.spawn(async move {
-                            ssh.write(&sid, bytes).await;
-                        });
                     }
                 }
             });
@@ -872,26 +916,19 @@ impl AppController {
         }
         {
             let ctrl = ctrl.clone();
-            ui.on_create_cmd_group(move || {
+            ui.on_open_add_cmd_group(move || {
                 let mut c = ctrl.borrow_mut();
-                let Some(win) = c.ui.upgrade() else { return };
-                let Some(sid) = c.active_tab_id.clone() else { return };
-                let label = win.get_new_cmd_group_label().to_string();
-                if label.trim().is_empty() {
+                if c.active_tab_id.is_none() {
                     return;
                 }
-                let parent_count = c
-                    .commands
-                    .get(&sid)
-                    .map(|list| list.iter().filter(|x| x.parent_id.is_none()).count())
-                    .unwrap_or(0) as i64;
-                if c.db
-                    .create_command(&sid, None, &label, "", Some(parent_count))
-                    .is_ok()
-                {
-                    win.set_new_cmd_group_label("".into());
-                    win.set_show_new_cmd_group(false);
-                    c.reload_commands(&sid);
+                c.cmd_form_mode = Some(CmdFormMode::AddGroup);
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_cmd_step_form_title("New Command Group".into());
+                    win.set_cmd_step_label("".into());
+                    win.set_cmd_step_script("".into());
+                    win.set_cmd_step_is_group_edit(true);
+                    win.set_cmd_modal_error("".into());
+                    win.set_show_cmd_step_form(true);
                 }
             });
         }
@@ -907,6 +944,7 @@ impl AppController {
                     win.set_cmd_step_label("".into());
                     win.set_cmd_step_script("".into());
                     win.set_cmd_step_is_group_edit(false);
+                    win.set_cmd_modal_error("".into());
                     win.set_show_cmd_step_form(true);
                 }
             });
@@ -934,6 +972,7 @@ impl AppController {
                     win.set_cmd_step_label(item.label.into());
                     win.set_cmd_step_script(item.script.into());
                     win.set_cmd_step_is_group_edit(is_group);
+                    win.set_cmd_modal_error("".into());
                     win.set_show_cmd_step_form(true);
                 }
             });
@@ -944,6 +983,7 @@ impl AppController {
                 let mut c = ctrl.borrow_mut();
                 c.cmd_form_mode = None;
                 if let Some(win) = c.ui.upgrade() {
+                    win.set_cmd_modal_error("".into());
                     win.set_show_cmd_step_form(false);
                 }
             });
@@ -957,12 +997,26 @@ impl AppController {
                 let label = win.get_cmd_step_label().to_string();
                 let script = win.get_cmd_step_script().to_string();
                 if label.trim().is_empty() {
+                    win.set_cmd_modal_error("Label is required.".into());
                     return;
                 }
                 match c.cmd_form_mode.take() {
+                    Some(CmdFormMode::AddGroup) => {
+                        let parent_count = c
+                            .commands
+                            .get(&sid)
+                            .map(|list| list.iter().filter(|x| x.parent_id.is_none()).count())
+                            .unwrap_or(0) as i64;
+                        if let Err(e) = c.db.create_command(&sid, None, label.trim(), "", Some(parent_count)) {
+                            c.cmd_form_mode = Some(CmdFormMode::AddGroup);
+                            win.set_cmd_modal_error(format!("{e}").into());
+                            return;
+                        }
+                    }
                     Some(CmdFormMode::AddStep { parent_id }) => {
                         if script.trim().is_empty() {
                             c.cmd_form_mode = Some(CmdFormMode::AddStep { parent_id });
+                            win.set_cmd_modal_error("Command script is required.".into());
                             return;
                         }
                         let count = c
@@ -974,24 +1028,38 @@ impl AppController {
                                     .count()
                             })
                             .unwrap_or(0) as i64;
-                        let _ = c.db.create_command(
+                        if let Err(e) = c.db.create_command(
                             &sid,
                             Some(&parent_id),
-                            &label,
+                            label.trim(),
                             script.trim(),
                             Some(count),
-                        );
+                        ) {
+                            c.cmd_form_mode = Some(CmdFormMode::AddStep { parent_id });
+                            win.set_cmd_modal_error(format!("{e}").into());
+                            return;
+                        }
                     }
                     Some(CmdFormMode::Edit { id, is_group }) => {
-                        let _ = c.db.update_command(
+                        if !is_group && script.trim().is_empty() {
+                            c.cmd_form_mode = Some(CmdFormMode::Edit { id, is_group });
+                            win.set_cmd_modal_error("Command script is required.".into());
+                            return;
+                        }
+                        if let Err(e) = c.db.update_command(
                             &id,
                             Some(label.trim()),
                             if is_group { None } else { Some(script.trim()) },
                             None,
-                        );
+                        ) {
+                            c.cmd_form_mode = Some(CmdFormMode::Edit { id, is_group });
+                            win.set_cmd_modal_error(format!("{e}").into());
+                            return;
+                        }
                     }
                     None => {}
                 }
+                win.set_cmd_modal_error("".into());
                 win.set_show_cmd_step_form(false);
                 c.reload_commands(&sid);
             });
@@ -1674,22 +1742,21 @@ impl AppController {
         }
         {
             let ctrl = ctrl.clone();
-            ui.on_create_mstep_group(move || {
+            ui.on_open_add_mstep_group(move || {
                 let mut c = ctrl.borrow_mut();
-                let Some(win) = c.ui.upgrade() else { return };
                 let Some(sid) = c.active_tab_id.clone() else { return };
-                let label = win.get_new_mstep_group_label().to_string();
-                if label.trim().is_empty() { return; }
-                let Some(mid) = c.sftp_tabs.get(&sid).and_then(|s| s.active_mapping_id.clone()) else { return };
-                let count = c.sftp_tabs.get(&sid).map(|s| s.mapping_steps.iter().filter(|x| x.parent_id.is_none()).count()).unwrap_or(0) as i64;
-                if c.db.create_mapping_step(&mid, None, &label, "", ExecContext::Local, Some(count)).is_ok() {
-                    let steps = c.db.list_mapping_steps(&mid).unwrap_or_default();
-                    if let Some(st) = c.sftp_tabs.get_mut(&sid) {
-                        st.mapping_steps = steps;
-                    }
-                    win.set_new_mstep_group_label("".into());
-                    win.set_show_new_mstep_group(false);
-                    c.sync_sftp_ui();
+                if c.sftp_tabs.get(&sid).and_then(|s| s.active_mapping_id.as_ref()).is_none() {
+                    return;
+                }
+                c.mstep_form_mode = Some(MstepFormMode::AddGroup);
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_mstep_form_title("New Mapping Group".into());
+                    win.set_mstep_label("".into());
+                    win.set_mstep_script("".into());
+                    win.set_mstep_ctx_idx(0);
+                    win.set_mstep_is_group_edit(true);
+                    win.set_mstep_modal_error("".into());
+                    win.set_show_mstep_form(true);
                 }
             });
         }
@@ -1704,6 +1771,7 @@ impl AppController {
                     win.set_mstep_script("".into());
                     win.set_mstep_ctx_idx(0);
                     win.set_mstep_is_group_edit(false);
+                    win.set_mstep_modal_error("".into());
                     win.set_show_mstep_form(true);
                 }
             });
@@ -1723,6 +1791,7 @@ impl AppController {
                     win.set_mstep_script(step.script.into());
                     win.set_mstep_ctx_idx(if step.exec_context == ExecContext::Remote { 1 } else { 0 });
                     win.set_mstep_is_group_edit(is_group);
+                    win.set_mstep_modal_error("".into());
                     win.set_show_mstep_form(true);
                 }
             });
@@ -1733,6 +1802,7 @@ impl AppController {
                 let mut c = ctrl.borrow_mut();
                 c.mstep_form_mode = None;
                 if let Some(win) = c.ui.upgrade() {
+                    win.set_mstep_modal_error("".into());
                     win.set_show_mstep_form(false);
                 }
             });
@@ -1747,21 +1817,48 @@ impl AppController {
                 let label = win.get_mstep_label().to_string();
                 let script = win.get_mstep_script().to_string();
                 let ctx = if win.get_mstep_ctx_idx() == 1 { ExecContext::Remote } else { ExecContext::Local };
-                if label.trim().is_empty() { return; }
+                if label.trim().is_empty() {
+                    win.set_mstep_modal_error("Label is required.".into());
+                    return;
+                }
 
                 match c.mstep_form_mode.take() {
+                    Some(MstepFormMode::AddGroup) => {
+                        let count = c.sftp_tabs.get(&sid)
+                            .map(|s| s.mapping_steps.iter().filter(|x| x.parent_id.is_none()).count())
+                            .unwrap_or(0) as i64;
+                        if let Err(e) = c.db.create_mapping_step(&mid, None, label.trim(), "", ExecContext::Local, Some(count)) {
+                            c.mstep_form_mode = Some(MstepFormMode::AddGroup);
+                            win.set_mstep_modal_error(format!("{e}").into());
+                            return;
+                        }
+                    }
                     Some(MstepFormMode::AddStep { parent_id }) => {
                         if script.trim().is_empty() {
                             c.mstep_form_mode = Some(MstepFormMode::AddStep { parent_id });
+                            win.set_mstep_modal_error("Command script is required.".into());
                             return;
                         }
                         let count = c.sftp_tabs.get(&sid)
                             .map(|s| s.mapping_steps.iter().filter(|x| x.parent_id.as_deref() == Some(&parent_id)).count())
                             .unwrap_or(0) as i64;
-                        let _ = c.db.create_mapping_step(&mid, Some(&parent_id), &label, script.trim(), ctx, Some(count));
+                        if let Err(e) = c.db.create_mapping_step(&mid, Some(&parent_id), label.trim(), script.trim(), ctx, Some(count)) {
+                            c.mstep_form_mode = Some(MstepFormMode::AddStep { parent_id });
+                            win.set_mstep_modal_error(format!("{e}").into());
+                            return;
+                        }
                     }
                     Some(MstepFormMode::Edit { id, is_group }) => {
-                        let _ = c.db.update_mapping_step(&id, &label, if is_group { None } else { Some(script.trim()) }, ctx);
+                        if !is_group && script.trim().is_empty() {
+                            c.mstep_form_mode = Some(MstepFormMode::Edit { id, is_group });
+                            win.set_mstep_modal_error("Command script is required.".into());
+                            return;
+                        }
+                        if let Err(e) = c.db.update_mapping_step(&id, label.trim(), if is_group { None } else { Some(script.trim()) }, ctx) {
+                            c.mstep_form_mode = Some(MstepFormMode::Edit { id, is_group });
+                            win.set_mstep_modal_error(format!("{e}").into());
+                            return;
+                        }
                     }
                     None => {}
                 }
@@ -1769,6 +1866,7 @@ impl AppController {
                 if let Some(st) = c.sftp_tabs.get_mut(&sid) {
                     st.mapping_steps = steps;
                 }
+                win.set_mstep_modal_error("".into());
                 win.set_show_mstep_form(false);
                 c.sync_sftp_ui();
             });
@@ -1900,30 +1998,41 @@ impl AppController {
                 continue;
             }
             let is_col = self.collapsed_projects.contains(&proj.id);
+            let p_color_val = parse_hex_color(&proj.color);
             rows.push(ServerData {
                 id: proj.id.clone().into(),
                 label: proj.name.clone().into(),
+                initial: "".into(),
                 host: "".into(),
                 port: 0,
                 username: "".into(),
                 auth_type: "".into(),
                 project_id: proj.id.clone().into(),
                 project_color: proj.color.clone().into(),
+                project_color_val: p_color_val,
                 is_header: true,
                 header_count: members.len() as i32,
                 collapsed: is_col,
             });
             if !is_col {
                 for s in members {
+                    let initial: String = s
+                        .label
+                        .chars()
+                        .next()
+                        .map(|ch| ch.to_uppercase().to_string())
+                        .unwrap_or_else(|| "?".to_string());
                     rows.push(ServerData {
                         id: s.id.clone().into(),
                         label: s.label.clone().into(),
+                        initial: initial.into(),
                         host: s.host.clone().into(),
                         port: s.port as i32,
                         username: s.username.clone().into(),
                         auth_type: s.auth_type.as_str().into(),
                         project_id: proj.id.clone().into(),
                         project_color: proj.color.clone().into(),
+                        project_color_val: p_color_val,
                         is_header: false,
                         header_count: 0,
                         collapsed: false,
@@ -1935,30 +2044,41 @@ impl AppController {
         let ungrouped: Vec<&&Server> = filtered.iter().filter(|s| s.project_id.is_none()).collect();
         if !ungrouped.is_empty() {
             let is_col = self.collapsed_projects.contains("__ungrouped__");
+            let u_color_val = parse_hex_color("#475569");
             rows.push(ServerData {
                 id: "__ungrouped__".into(),
                 label: "No Project".into(),
+                initial: "".into(),
                 host: "".into(),
                 port: 0,
                 username: "".into(),
                 auth_type: "".into(),
                 project_id: "".into(),
-                project_color: "#4b5563".into(),
+                project_color: "#475569".into(),
+                project_color_val: u_color_val,
                 is_header: true,
                 header_count: ungrouped.len() as i32,
                 collapsed: is_col,
             });
             if !is_col {
                 for s in ungrouped {
+                    let initial: String = s
+                        .label
+                        .chars()
+                        .next()
+                        .map(|ch| ch.to_uppercase().to_string())
+                        .unwrap_or_else(|| "?".to_string());
                     rows.push(ServerData {
                         id: s.id.clone().into(),
                         label: s.label.clone().into(),
+                        initial: initial.into(),
                         host: s.host.clone().into(),
                         port: s.port as i32,
                         username: s.username.clone().into(),
                         auth_type: s.auth_type.as_str().into(),
                         project_id: "".into(),
-                        project_color: "#4b5563".into(),
+                        project_color: "#475569".into(),
+                        project_color_val: u_color_val,
                         is_header: false,
                         header_count: 0,
                         collapsed: false,

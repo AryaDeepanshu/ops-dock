@@ -1,5 +1,3 @@
-import { LineEdit } from "std-widgets.slint";
-
 export component IconBtn inherits Rectangle {
     in property <image> icon;
     in property <color> icon-color: #94a3b8;
@@ -141,16 +139,17 @@ export component SearchBox inherits Rectangle {
     callback cleared();
     callback accepted();
 
-    height: 30px;
+    height: 32px;
     background: #0b0f17;
     border-radius: 7px;
     border-width: 1px;
-    border-color: #243044;
+    border-color: inp.has-focus ? #3b82f6 : #243044;
+    clip: true;
 
     HorizontalLayout {
-        padding-left: 8px;
+        padding-left: 9px;
         padding-right: 4px;
-        spacing: 6px;
+        spacing: 7px;
 
         Rectangle {
             width: 14px;
@@ -158,20 +157,42 @@ export component SearchBox inherits Rectangle {
                 width: 13px;
                 height: 13px;
                 source: @image-url("icons/search.svg");
-                colorize: #64748b;
+                colorize: inp.has-focus ? #60a5fa : #64748b;
             }
         }
 
-        LineEdit {
+        Rectangle {
             horizontal-stretch: 1;
-            text <=> root.text;
-            placeholder-text: root.placeholder;
-            font-size: 11px;
-            edited(t) => { root.edited(t); }
-            accepted => { root.accepted(); }
+            clip: true;
+
+            if root.text == "": Text {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: #64748b;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            inp := TextInput {
+                width: 100%;
+                height: 100%;
+                text <=> root.text;
+                color: #f8fafc;
+                font-size: 12px;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: #2563eb66;
+                selection-foreground-color: #ffffff;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(); }
+            }
         }
 
         if root.text != "": IconBtn {
+            y: 4px;
             width: 22px;
             height: 22px;
             icon-size: 12px;

@@ -1,4 +1,4 @@
-import { LineEdit, ComboBox } from "std-widgets.slint";
+import { LineEdit, TextEdit, ComboBox } from "std-widgets.slint";
 import { ActionButton, ToolBtn } from "components.slint";
 
 export component ServerFormModal inherits Rectangle {
@@ -550,6 +550,341 @@ export component ImportElectronModal inherits Rectangle {
                     hover-bg: #1d4ed8;
                     enabled: !busy;
                     clicked => { root.submit(); }
+                }
+            }
+        }
+    }
+}
+
+export component ProjectFormModal inherits Rectangle {
+    in-out property <string> name;
+    in-out property <int> color-idx: 0;
+    in property <[string]> preset-colors: ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#ef4444", "#06b6d4", "#f97316", "#ec4899"];
+    in-out property <string> error-msg;
+    callback submit();
+    callback cancel();
+
+    background: #05080fcc;
+    TouchArea { }
+
+    Rectangle {
+        width: 390px;
+        height: 256px;
+        background: #151d2e;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #2b3952;
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: #3b82f620;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        source: @image-url("icons/folder-plus.svg");
+                        colorize: #60a5fa;
+                    }
+                }
+                Text {
+                    text: "New Project";
+                    color: #f8fafc;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "Project Name"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                LineEdit {
+                    text <=> root.name;
+                    placeholder-text: "e.g. Production, Client A";
+                    font-size: 12px;
+                    accepted => { root.submit(); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text { text: "Accent Color"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    for c[idx] in preset-colors: Rectangle {
+                        width: 24px;
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: color-idx == idx ? 2.5px : 0px;
+                        border-color: #ffffff;
+                        background: idx == 0 ? #3b82f6
+                                  : idx == 1 ? #10b981
+                                  : idx == 2 ? #8b5cf6
+                                  : idx == 3 ? #f59e0b
+                                  : idx == 4 ? #ef4444
+                                  : idx == 5 ? #06b6d4
+                                  : idx == 6 ? #f97316
+                                  : #ec4899;
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.color-idx = idx; }
+                        }
+                    }
+                }
+            }
+
+            if error-msg != "": Text {
+                text: root.error-msg;
+                color: #fca5a5;
+                font-size: 11px;
+            }
+
+            Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Cancel";
+                    bg: #243044;
+                    hover-bg: #334155;
+                    clicked => { root.cancel(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/check.svg");
+                    label: "Create Project";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    clicked => { root.submit(); }
+                }
+            }
+        }
+    }
+}
+
+export component CommandFormModal inherits Rectangle {
+    in property <string> title;
+    in property <bool> is-group: false;
+    in-out property <string> label;
+    in-out property <string> script;
+    in-out property <string> error-msg;
+    callback save();
+    callback cancel();
+
+    background: #05080fcc;
+    TouchArea { }
+
+    Rectangle {
+        width: 460px;
+        height: is-group ? 215px : 350px;
+        background: #151d2e;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #2b3952;
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: #3b82f620;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        source: @image-url("icons/terminal.svg");
+                        colorize: #60a5fa;
+                    }
+                }
+                Text {
+                    text: root.title;
+                    color: #f8fafc;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: is-group ? "Group Name" : "Step Name"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                LineEdit {
+                    text <=> root.label;
+                    placeholder-text: is-group ? "e.g. Deploy, Health Check" : "e.g. Pull & Restart";
+                    font-size: 12px;
+                    accepted => {
+                        if is-group { root.save(); }
+                    }
+                }
+            }
+
+            if !is-group: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Text { text: "Command / Script"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                TextEdit {
+                    vertical-stretch: 1;
+                    text <=> root.script;
+                    font-size: 12px;
+                }
+            }
+
+            if error-msg != "": Text {
+                text: root.error-msg;
+                color: #fca5a5;
+                font-size: 11px;
+            }
+
+            if is-group: Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Cancel";
+                    bg: #243044;
+                    hover-bg: #334155;
+                    clicked => { root.cancel(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/check.svg");
+                    label: "Save";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    clicked => { root.save(); }
+                }
+            }
+        }
+    }
+}
+
+export component MappingStepFormModal inherits Rectangle {
+    in property <string> title;
+    in property <bool> is-group: false;
+    in-out property <string> label;
+    in-out property <string> script;
+    in-out property <int> ctx-idx: 0; // 0 = Local, 1 = SSH
+    in-out property <string> error-msg;
+    callback save();
+    callback cancel();
+
+    background: #05080fcc;
+    TouchArea { }
+
+    Rectangle {
+        width: 460px;
+        height: is-group ? 215px : 395px;
+        background: #151d2e;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #2b3952;
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 7px;
+                    background: #3b82f620;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        source: @image-url("icons/play.svg");
+                        colorize: #60a5fa;
+                    }
+                }
+                Text {
+                    text: root.title;
+                    color: #f8fafc;
+                    font-size: 15px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: is-group ? "Group Name" : "Step Name"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                LineEdit {
+                    text <=> root.label;
+                    placeholder-text: is-group ? "e.g. Build, Deploy" : "e.g. Build Dist";
+                    font-size: 12px;
+                    accepted => {
+                        if is-group { root.save(); }
+                    }
+                }
+            }
+
+            if !is-group: VerticalLayout {
+                spacing: 4px;
+                Text { text: "Execution Target"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                ComboBox {
+                    model: ["Local (mapping directory)", "SSH (remote terminal)"];
+                    current-index <=> root.ctx-idx;
+                }
+            }
+
+            if !is-group: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Text { text: "Shell Command / Script"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                TextEdit {
+                    vertical-stretch: 1;
+                    text <=> root.script;
+                    font-size: 12px;
+                }
+            }
+
+            if error-msg != "": Text {
+                text: root.error-msg;
+                color: #fca5a5;
+                font-size: 11px;
+            }
+
+            if is-group: Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Cancel";
+                    bg: #243044;
+                    hover-bg: #334155;
+                    clicked => { root.cancel(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/check.svg");
+                    label: "Save";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    clicked => { root.save(); }
                 }
             }
         }
