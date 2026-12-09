@@ -1,10 +1,10 @@
-# Deployment Assistant (Rust + Slint)
+# OpsDock (Rust + Slint)
 
 A lightweight, native macOS SSH/SFTP deployment assistant built with **Rust**, **Slint**, **russh**, **russh-sftp**, **vt100**, and **SQLite + Argon2id + AES-256-GCM**.
 
 ## Key Improvements Over Electron Version
 - **Minimal resource footprint**: Native binary with Slint UI + custom GPU/CPU-rasterized VT100 terminal (no Chromium, no Node.js runtime).
-- **Zero external database requirement**: Embedded SQLite (`rusqlite` bundled) stored internally at `~/Library/Application Support/com.deployment-assistant.app/vault.db` (no PostgreSQL installation or daemon needed).
+- **Zero external database requirement**: Embedded SQLite (`rusqlite` bundled) stored internally at `~/Library/Application Support/com.opsdock.app/vault.db` (no PostgreSQL installation or daemon needed; automatically migrates existing `com.deployment-assistant.app` vaults).
 - **Encrypted internal secret storage**:
   - App storage directory restricted to `0700` and `vault.db` restricted to `0600` (owner-only).
   - Master password key derivation via **Argon2id** (64 MiB, 3 iterations) with a 32-byte random salt.

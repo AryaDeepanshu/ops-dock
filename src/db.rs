@@ -14,7 +14,8 @@ use crate::models::{
     ServerInput, SftpMapping,
 };
 
-const APP_DIR_NAME: &str = "com.deployment-assistant.app";
+const APP_DIR_NAME: &str = "com.opsdock.app";
+const LEGACY_APP_DIR_NAME: &str = "com.deployment-assistant.app";
 const DB_FILE_NAME: &str = "vault.db";
 const SALT_CONFIG_KEY: &str = "master_key_salt";
 const CHECK_CONFIG_KEY: &str = "master_key_check";
@@ -32,6 +33,19 @@ impl VaultDb {
         let base = dirs::data_local_dir()
             .ok_or_else(|| "Unable to determine Application Support directory".to_string())?;
         let app_dir = base.join(APP_DIR_NAME);
+        let legacy_dir = base.join(LEGACY_APP_DIR_NAME);
+        if !app_dir.join(DB_FILE_NAME).exists() && legacy_dir.join(DB_FILE_NAME).exists() {
+            fs::create_dir_all(&app_dir)
+                .map_err(|e| format!("Failed to create app storage dir: {e}"))?;
+            let _ = fs::set_permissions(&app_dir, fs::Permissions::from_mode(0o700));
+            for suffix in ["", "-wal", "-shm"] {
+                let src = legacy_dir.join(format!("{DB_FILE_NAME}{suffix}"));
+                let dst = app_dir.join(format!("{DB_FILE_NAME}{suffix}"));
+                if src.exists() && fs::copy(&src, &dst).is_ok() {
+                    let _ = fs::set_permissions(&dst, fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
         Self::open_in_dir(&app_dir)
     }
 

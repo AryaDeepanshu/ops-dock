@@ -74,6 +74,27 @@ fn parse_hex_color(hex: &str) -> slint::Color {
     slint::Color::from_rgb_u8(0x47, 0x55, 0x69)
 }
 
+#[cfg(target_os = "macos")]
+fn set_macos_dock_icon() {
+    use objc2::{AnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    const LOGO_PNG: &[u8] = include_bytes!("../ui/icons/app-logo.png");
+    if let Some(mtm) = MainThreadMarker::new() {
+        let data = NSData::with_bytes(LOGO_PNG);
+        if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+            let app = NSApplication::sharedApplication(mtm);
+            unsafe {
+                app.setApplicationIconImage(Some(&image));
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_macos_dock_icon() {}
+
 enum CmdFormMode {
     AddGroup,
     AddStep { parent_id: String },
@@ -262,6 +283,7 @@ impl AppController {
         );
 
         let ui = AppWindow::new().map_err(|e| format!("Failed to create Slint window: {e}"))?;
+        set_macos_dock_icon();
         let ui_weak = ui.as_weak();
 
         let (ssh_event_tx, mut ssh_event_rx) = mpsc::unbounded_channel::<SshEvent>();
@@ -284,6 +306,7 @@ impl AppController {
         {
             let weak_focus = ui_weak.clone();
             Timer::single_shot(Duration::from_millis(50), move || {
+                set_macos_dock_icon();
                 if let Some(win) = weak_focus.upgrade() {
                     if !win.get_is_unlocked() {
                         win.set_unlock_focus_tick(win.get_unlock_focus_tick() + 1);

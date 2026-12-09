@@ -1,8 +1,8 @@
 [package]
-name = "deployment-assistant"
+name = "ops-dock"
 version = "0.2.0"
 edition = "2024"
-description = "Lightweight macOS SSH/SFTP deployment assistant built with Rust + Slint"
+description = "OpsDock — lightweight macOS SSH/SFTP deployment assistant built with Rust + Slint"
 
 [dependencies]
 slint = "1.19"
@@ -41,6 +41,11 @@ arboard = "3.4"
 
 [build-dependencies]
 slint-build = "1.19"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage"] }
+objc2-foundation = { version = "0.3", features = ["NSData"] }
 
 [profile.release]
 opt-level = 3
