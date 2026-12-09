@@ -1,4 +1,4 @@
-import { LineEdit, TextEdit, ComboBox } from "std-widgets.slint";
+import { LineEdit, TextEdit, ComboBox, ScrollView } from "std-widgets.slint";
 import { ActionButton, ToolBtn } from "components.slint";
 
 export component ServerFormModal inherits Rectangle {
@@ -885,6 +885,175 @@ export component MappingStepFormModal inherits Rectangle {
                     bg: #2563eb;
                     hover-bg: #1d4ed8;
                     clicked => { root.save(); }
+                }
+            }
+        }
+    }
+}
+
+
+export component UpdateModal inherits Rectangle {
+    in property <string> current-version;
+    in property <string> latest-version;
+    in property <bool> update-available: false;
+    in property <bool> has-asset: false;
+    in property <string> notes;
+    in property <string> status-msg;
+    in property <string> error-msg;
+    in property <bool> checking: false;
+    in property <bool> installing: false;
+
+    callback check-now();
+    callback install-now();
+    callback open-github();
+    callback close();
+
+    background: #05080fcc;
+    TouchArea { }
+
+    Rectangle {
+        width: 470px;
+        height: update-available ? 390px : 260px;
+        background: #151d2e;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: #2b3952;
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                Image {
+                    width: 32px;
+                    height: 32px;
+                    source: @image-url("icons/app-logo.png");
+                    image-fit: contain;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: update-available ? "Update Available — OpsDock v" + root.latest-version : "Software Update";
+                        color: #f8fafc;
+                        font-size: 15px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Installed version: v" + root.current-version;
+                        color: #94a3b8;
+                        font-size: 11px;
+                    }
+                }
+            }
+
+            if status-msg != "": Rectangle {
+                height: 30px;
+                border-radius: 6px;
+                background: update-available ? #16a34a22 : #1e293b;
+                border-width: 1px;
+                border-color: update-available ? #22c55e55 : #334155;
+                Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: root.status-msg;
+                    color: update-available ? #86efac : #cbd5e1;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if error-msg != "": Rectangle {
+                height: 34px;
+                border-radius: 6px;
+                background: #7f1d1d44;
+                border-width: 1px;
+                border-color: #ef444466;
+                Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height;
+                    text: root.error-msg;
+                    color: #fca5a5;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            if update-available: VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Text { text: "Release Notes"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: #0b0f17;
+                    border-radius: 7px;
+                    border-width: 1px;
+                    border-color: #243044;
+                    clip: true;
+
+                    ScrollView {
+                        width: 100%;
+                        height: 100%;
+                        VerticalLayout {
+                            padding: 10px;
+                            Text {
+                                text: root.notes;
+                                color: #cbd5e1;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !update-available: Rectangle { vertical-stretch: 1; }
+
+            HorizontalLayout {
+                spacing: 8px;
+                ActionButton {
+                    height: 34px;
+                    label: "Close";
+                    bg: #243044;
+                    hover-bg: #334155;
+                    enabled: !installing;
+                    clicked => { root.close(); }
+                }
+                ActionButton {
+                    height: 34px;
+                    label: "GitHub Releases";
+                    bg: #1e293b;
+                    hover-bg: #334155;
+                    enabled: !installing;
+                    clicked => { root.open-github(); }
+                }
+                if !update-available || !has-asset: ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/refresh.svg");
+                    label: checking ? "Checking..." : "Check Again";
+                    bg: #2563eb;
+                    hover-bg: #1d4ed8;
+                    enabled: !checking && !installing;
+                    clicked => { root.check-now(); }
+                }
+                if update-available && has-asset: ActionButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    has-icon: true;
+                    icon: @image-url("icons/download.svg");
+                    label: installing ? "Installing Update..." : "Download & Install";
+                    bg: #16a34a;
+                    hover-bg: #15803d;
+                    enabled: !installing && !checking;
+                    clicked => { root.install-now(); }
                 }
             }
         }

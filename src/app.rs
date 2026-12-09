@@ -20,6 +20,10 @@ use crate::models::{
 use crate::sftp::{exec_local_script, join_posix, list_local_dir, parent_posix, SftpManager};
 use crate::ssh::{HostKeyPrompt, PromptHostKeyFn, SshEvent, SshManager};
 use crate::terminal::{key_event_to_bytes, TermConnState, TerminalFont, TerminalTabState};
+use crate::updater::{
+    check_for_updates, download_and_install_update, open_url_in_browser, InstallOutcome,
+    UpdateReleaseInfo, CURRENT_VERSION, RELEASES_PAGE_URL,
+};
 use crate::{
     AppWindow, CommandRow, FileEntryData, MappingStepRow, ServerData, TabData,
 };
@@ -321,6 +325,11 @@ enum AsyncEvent {
         refresh_path: String,
         result: Result<(usize, bool), String>,
     },
+    UpdateChecked {
+        manual: bool,
+        result: Result<Option<UpdateReleaseInfo>, String>,
+    },
+    UpdateInstallDone(Result<InstallOutcome, String>),
 }
 
 pub struct AppController {
@@ -358,6 +367,7 @@ pub struct AppController {
     pending_confirm: Option<PendingConfirm>,
     pending_prompt: Option<PendingPrompt>,
     pending_hostkey_tx: Option<oneshot::Sender<bool>>,
+    latest_update: Option<UpdateReleaseInfo>,
 }
 
 impl AppController {
@@ -392,6 +402,7 @@ impl AppController {
         ui.set_is_first_run(first_run);
         ui.set_is_unlocked(false);
         ui.set_vault_path_label(format!("Vault: {}", db.db_path().display()).into());
+        ui.set_update_current_version(CURRENT_VERSION.into());
         ui.set_unlock_focus_tick(1);
         {
             let weak_focus = ui_weak.clone();
@@ -434,7 +445,22 @@ impl AppController {
             pending_confirm: None,
             pending_prompt: None,
             pending_hostkey_tx: None,
+            latest_update: None,
         }));
+
+        // Background startup check against GitHub Releases (non-blocking, silent if offline)
+        {
+            let tx = ctrl.borrow().async_tx.clone();
+            rt.spawn(async move {
+                let res = tokio::task::spawn_blocking(check_for_updates)
+                    .await
+                    .unwrap_or_else(|e| Err(format!("Update check task failed: {e}")));
+                let _ = tx.send(AsyncEvent::UpdateChecked {
+                    manual: false,
+                    result: res,
+                });
+            });
+        }
 
         // Periodic UI pump for SSH/SFTP/HostKey events (16ms = 60fps)
         let ctrl_pump = ctrl.clone();
@@ -484,6 +510,92 @@ impl AppController {
     }
 
     fn wire_callbacks(ui: &AppWindow, ctrl: &Rc<RefCell<AppController>>) {
+        // ── Software Updates ──
+        {
+            let ctrl = ctrl.clone();
+            ui.on_open_update_modal(move || {
+                let c = ctrl.borrow();
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_update_error("".into());
+                    if c.latest_update.is_none() && !win.get_update_checking() {
+                        win.set_update_status_msg("Checking GitHub Releases...".into());
+                        win.set_update_checking(true);
+                        let tx = c.async_tx.clone();
+                        c.rt.spawn(async move {
+                            let res = tokio::task::spawn_blocking(check_for_updates)
+                                .await
+                                .unwrap_or_else(|e| Err(format!("Update check task failed: {e}")));
+                            let _ = tx.send(AsyncEvent::UpdateChecked {
+                                manual: true,
+                                result: res,
+                            });
+                        });
+                    }
+                    win.set_show_update_modal(true);
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_check_updates_now(move || {
+                let c = ctrl.borrow();
+                if let Some(win) = c.ui.upgrade() {
+                    if win.get_update_checking() || win.get_update_installing() {
+                        return;
+                    }
+                    win.set_update_error("".into());
+                    win.set_update_status_msg("Checking GitHub Releases...".into());
+                    win.set_update_checking(true);
+                    let tx = c.async_tx.clone();
+                    c.rt.spawn(async move {
+                        let res = tokio::task::spawn_blocking(check_for_updates)
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Update check task failed: {e}")));
+                        let _ = tx.send(AsyncEvent::UpdateChecked {
+                            manual: true,
+                            result: res,
+                        });
+                    });
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_install_update_now(move || {
+                let c = ctrl.borrow();
+                let Some(info) = c.latest_update.clone() else { return };
+                if let Some(win) = c.ui.upgrade() {
+                    if win.get_update_installing() {
+                        return;
+                    }
+                    win.set_update_error("".into());
+                    win.set_update_status_msg(
+                        format!("Downloading OpsDock v{}...", info.version).into(),
+                    );
+                    win.set_update_installing(true);
+                    let tx = c.async_tx.clone();
+                    c.rt.spawn(async move {
+                        let res = tokio::task::spawn_blocking(move || download_and_install_update(&info))
+                            .await
+                            .unwrap_or_else(|e| Err(format!("Update installer task failed: {e}")));
+                        let _ = tx.send(AsyncEvent::UpdateInstallDone(res));
+                    });
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_open_release_page(move || {
+                let c = ctrl.borrow();
+                let url = c
+                    .latest_update
+                    .as_ref()
+                    .map(|u| u.html_url.as_str())
+                    .unwrap_or(RELEASES_PAGE_URL);
+                open_url_in_browser(url);
+            });
+        }
+
         // ── Auth ──
         {
             let ctrl = ctrl.clone();
@@ -2822,6 +2934,65 @@ impl AppController {
                     self.navigate_remote(&server_id, refresh_path);
                 } else {
                     self.navigate_local(&server_id, refresh_path);
+                }
+            }
+            AsyncEvent::UpdateChecked { manual, result } => {
+                let Some(win) = self.ui.upgrade() else { return };
+                win.set_update_checking(false);
+                match result {
+                    Ok(Some(info)) => {
+                        win.set_update_available(true);
+                        win.set_update_latest_version(info.version.clone().into());
+                        win.set_update_has_asset(info.asset_url.is_some());
+                        win.set_update_notes(info.notes.clone().into());
+                        win.set_update_error("".into());
+                        win.set_update_status_msg(
+                            format!("OpsDock v{} is available.", info.version).into(),
+                        );
+                        self.latest_update = Some(info);
+                    }
+                    Ok(None) => {
+                        self.latest_update = None;
+                        win.set_update_available(false);
+                        win.set_update_has_asset(false);
+                        if manual {
+                            win.set_update_error("".into());
+                            win.set_update_status_msg(
+                                format!("You're up to date on OpsDock v{CURRENT_VERSION}.").into(),
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        if manual {
+                            win.set_update_status_msg("".into());
+                            win.set_update_error(err.into());
+                        }
+                    }
+                }
+            }
+            AsyncEvent::UpdateInstallDone(result) => {
+                let Some(win) = self.ui.upgrade() else { return };
+                win.set_update_installing(false);
+                match result {
+                    Ok(InstallOutcome::Relaunching) => {
+                        win.set_update_status_msg(
+                            "Update installed! Restarting OpsDock...".into(),
+                        );
+                        let _ = slint::quit_event_loop();
+                    }
+                    Ok(InstallOutcome::DownloadedRevealInFinder { app_path }) => {
+                        win.set_update_status_msg(
+                            format!(
+                                "Extracted to {} — drag OpsDock.app into /Applications.",
+                                app_path.display()
+                            )
+                            .into(),
+                        );
+                    }
+                    Err(err) => {
+                        win.set_update_status_msg("".into());
+                        win.set_update_error(err.into());
+                    }
                 }
             }
         }

@@ -22,7 +22,8 @@ import {
     ImportElectronModal,
     ProjectFormModal,
     CommandFormModal,
-    MappingStepFormModal
+    MappingStepFormModal,
+    UpdateModal
 } from "modals.slint";
 
 component FilePane inherits Rectangle {
@@ -527,6 +528,22 @@ export component AppWindow inherits Window {
     callback imp-submit();
     callback imp-cancel();
 
+    // ── Software Updates ──
+    in-out property <bool> show-update-modal: false;
+    in-out property <string> update-current-version: "0.2.0";
+    in-out property <string> update-latest-version;
+    in-out property <bool> update-available: false;
+    in-out property <bool> update-has-asset: false;
+    in-out property <string> update-notes;
+    in-out property <string> update-status-msg;
+    in-out property <string> update-error;
+    in-out property <bool> update-checking: false;
+    in-out property <bool> update-installing: false;
+    callback open-update-modal();
+    callback check-updates-now();
+    callback install-update-now();
+    callback open-release-page();
+
     function is-modifier-key(t: string) -> bool {
         return t == Key.Shift || t == Key.ShiftR
             || t == Key.Control || t == Key.ControlR
@@ -680,7 +697,7 @@ export component AppWindow inherits Window {
             }
             if !show-server-modal && !show-hostkey-modal && !show-confirm-modal && !show-prompt-modal
                && !show-import-modal && !show-project-modal && !show-cmd-step-form && !show-mstep-form
-               && active-tab-id != "" && active-panel == "terminal" {
+               && !show-update-modal && active-tab-id != "" && active-panel == "terminal" {
                 root.term-focus-tick += 1;
                 return root.handle-term-key(event);
             }
@@ -735,6 +752,11 @@ export component AppWindow inherits Window {
                                 icon: @image-url("icons/download.svg");
                                 icon-color: has-electron-migration ? #fbbf24 : #94a3b8;
                                 clicked => { root.open-import-electron(); }
+                            }
+                            if !sidebar-collapsed && update-available: IconBtn {
+                                icon: @image-url("icons/refresh.svg");
+                                icon-color: #4ade80;
+                                clicked => { root.open-update-modal(); }
                             }
                             if !sidebar-collapsed: IconBtn {
                                 icon: @image-url("icons/lock.svg");
@@ -1032,6 +1054,57 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Sidebar Version & Update Footer
+                if !sidebar-collapsed: Rectangle {
+                    height: 1px;
+                    background: #243044;
+                }
+                if !sidebar-collapsed: Rectangle {
+                    height: 32px;
+                    background: upd-foot-ta.has-hover ? #151d2e : #0e1420;
+                    upd-foot-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-update-modal(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+                        alignment: space-between;
+                        Text {
+                            text: "OpsDock v" + root.update-current-version;
+                            color: #64748b;
+                            font-size: 10px;
+                            vertical-alignment: center;
+                        }
+                        if update-available: Rectangle {
+                            height: 18px;
+                            y: 7px;
+                            border-radius: 9px;
+                            background: #16a34a28;
+                            border-width: 1px;
+                            border-color: #22c55e66;
+                            HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                Text {
+                                    text: "Update v" + root.update-latest-version;
+                                    color: #4ade80;
+                                    font-size: 10px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        if !update-available: Text {
+                            text: update-checking ? "Checking..." : "Check updates";
+                            color: upd-foot-ta.has-hover ? #93c5fd : #64748b;
+                            font-size: 10px;
+                            vertical-alignment: center;
                         }
                     }
                 }
@@ -2103,5 +2176,23 @@ export component AppWindow inherits Window {
         error-msg <=> root.mstep-modal-error;
         save => { root.save-mstep-form(); }
         cancel => { root.cancel-mstep-form(); }
+    }
+
+    if show-update-modal: UpdateModal {
+        width: 100%;
+        height: 100%;
+        current-version: root.update-current-version;
+        latest-version: root.update-latest-version;
+        update-available: root.update-available;
+        has-asset: root.update-has-asset;
+        notes: root.update-notes;
+        status-msg: root.update-status-msg;
+        error-msg: root.update-error;
+        checking: root.update-checking;
+        installing: root.update-installing;
+        check-now => { root.check-updates-now(); }
+        install-now => { root.install-update-now(); }
+        open-github => { root.open-release-page(); }
+        close => { root.show-update-modal = false; }
     }
 }

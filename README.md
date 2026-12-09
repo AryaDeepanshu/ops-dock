@@ -24,3 +24,18 @@ A lightweight, native macOS SSH/SFTP deployment assistant built with **Rust**, *
 cargo build --release
 cargo run --release
 ```
+
+## Package & Release Updates
+- Build macOS `.app` bundle + distributable `.zip` locally:
+  ```bash
+  ./scripts/bundle-macos.sh --zip
+  ```
+- Build Universal (`arm64` + `x86_64`) + `.zip` + `.dmg`:
+  ```bash
+  rustup target add aarch64-apple-darwin x86_64-apple-darwin
+  ./scripts/bundle-macos.sh --universal --zip --dmg
+  ```
+- **Publish an update for all end users**:
+  1. Bump `version` in `Cargo.toml` (e.g. `0.2.1`) and commit.
+  2. Push a matching tag: `git tag v0.2.1 && git push origin main --tags`.
+  3. GitHub Actions builds the Universal `.zip` / `.dmg` release assets automatically. OpsDock checks GitHub Releases in the background and lets users click **Download & Install** in-app (preserving `vault.db`).

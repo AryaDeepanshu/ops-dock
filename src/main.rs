@@ -6,6 +6,7 @@ mod models;
 mod sftp;
 mod ssh;
 mod terminal;
+mod updater;
 
 slint::include_modules!();
 
