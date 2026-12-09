@@ -44,8 +44,9 @@ slint-build = "1.19"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSImage"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSEvent", "NSImage", "block2"] }
 objc2-foundation = { version = "0.3", features = ["NSData"] }
+block2 = "0.6"
 
 [profile.release]
 opt-level = 3

@@ -75,6 +75,12 @@ fn parse_hex_color(hex: &str) -> slint::Color {
 }
 
 #[cfg(target_os = "macos")]
+thread_local! {
+    static MACOS_PHYS_MODS: std::cell::Cell<(bool, bool, bool, bool)> =
+        const { std::cell::Cell::new((false, false, false, false)) };
+}
+
+#[cfg(target_os = "macos")]
 fn set_macos_dock_icon() {
     use objc2::{AnyThread, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSImage};
@@ -91,6 +97,89 @@ fn set_macos_dock_icon() {
         }
     }
 }
+
+#[cfg(target_os = "macos")]
+fn sync_macos_active_mods() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    if let Some(mtm) = MainThreadMarker::new() {
+        if !NSApplication::sharedApplication(mtm).isActive() {
+            MACOS_PHYS_MODS.set((false, false, false, false));
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sync_macos_active_mods() {}
+
+/// Syncs Slint's internal modifier state when external macOS utilities (Maccy, Raycast, Alfred, etc.)
+/// inject synthetic CGEvent KeyDown events (e.g. Cmd+V) without a preceding FlagsChanged event.
+#[cfg(target_os = "macos")]
+fn install_macos_synthetic_modifier_monitor(ui_weak: slint::Weak<AppWindow>) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
+    use slint::platform::{Key, WindowEvent};
+    use std::ptr::NonNull;
+
+    let block = RcBlock::new(move |ev_ptr: NonNull<NSEvent>| -> *mut NSEvent {
+        let ev = unsafe { ev_ptr.as_ref() };
+        let flags = ev.modifierFlags();
+        let cur = (
+            flags.contains(NSEventModifierFlags::Command),
+            flags.contains(NSEventModifierFlags::Control),
+            flags.contains(NSEventModifierFlags::Option),
+            flags.contains(NSEventModifierFlags::Shift),
+        );
+        let ty = ev.r#type();
+        if ty == NSEventType::FlagsChanged {
+            MACOS_PHYS_MODS.set(cur);
+        } else if ty == NSEventType::KeyDown {
+            let phys = MACOS_PHYS_MODS.get();
+            if let Some(win) = ui_weak.upgrade() {
+                // On macOS, Slint maps physical Command -> Key::Control and physical Control -> Key::Meta.
+                let mappings = [
+                    (cur.0 && !phys.0, Key::Control, 0usize),
+                    (cur.1 && !phys.1, Key::Meta, 1usize),
+                    (cur.2 && !phys.2, Key::Alt, 2usize),
+                    (cur.3 && !phys.3, Key::Shift, 3usize),
+                ];
+                let mut injected: Vec<(Key, usize)> = Vec::new();
+                for (needed, slint_key, idx) in mappings {
+                    if needed {
+                        win.window().dispatch_event(WindowEvent::KeyPressed {
+                            text: slint_key.into(),
+                        });
+                        injected.push((slint_key, idx));
+                    }
+                }
+                if !injected.is_empty() {
+                    let weak_rel = ui_weak.clone();
+                    Timer::single_shot(Duration::from_millis(30), move || {
+                        let Some(w) = weak_rel.upgrade() else { return };
+                        let p = MACOS_PHYS_MODS.get();
+                        let flags_now = [p.0, p.1, p.2, p.3];
+                        for (slint_key, idx) in injected {
+                            if !flags_now[idx] {
+                                w.window().dispatch_event(WindowEvent::KeyReleased {
+                                    text: slint_key.into(),
+                                });
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        ev_ptr.as_ptr()
+    });
+
+    let mask = NSEventMask::FlagsChanged | NSEventMask::KeyDown;
+    let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) };
+    std::mem::forget(monitor);
+    std::mem::forget(block);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_macos_synthetic_modifier_monitor(_ui_weak: slint::Weak<AppWindow>) {}
 
 #[cfg(not(target_os = "macos"))]
 fn set_macos_dock_icon() {}
@@ -285,6 +374,7 @@ impl AppController {
         let ui = AppWindow::new().map_err(|e| format!("Failed to create Slint window: {e}"))?;
         set_macos_dock_icon();
         let ui_weak = ui.as_weak();
+        install_macos_synthetic_modifier_monitor(ui_weak.clone());
 
         let (ssh_event_tx, mut ssh_event_rx) = mpsc::unbounded_channel::<SshEvent>();
         let (async_tx, mut async_rx) = mpsc::unbounded_channel::<AsyncEvent>();
@@ -350,6 +440,7 @@ impl AppController {
         let ctrl_pump = ctrl.clone();
         let pump_timer = Timer::default();
         pump_timer.start(TimerMode::Repeated, Duration::from_millis(16), move || {
+            sync_macos_active_mods();
             let mut c = ctrl_pump.borrow_mut();
             let mut processed_ssh = false;
 
