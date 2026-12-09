@@ -992,30 +992,49 @@ impl AppController {
             let ctrl = ctrl.clone();
             ui.on_term_pointer_up(move |x, y| {
                 let mut c = ctrl.borrow_mut();
-                c.handle_term_pointer_move(x, y);
+                c.handle_term_pointer_up(x, y);
             });
         }
         {
             let ctrl = ctrl.clone();
-            ui.on_term_scroll(move |delta_y| {
+            ui.on_term_scroll(move |delta_y, x, y| {
                 let mut c = ctrl.borrow_mut();
-                let lines = if delta_y.abs() > 0.01 {
-                    let step = (delta_y / 12.0).round() as isize;
-                    if step == 0 {
-                        if delta_y > 0.0 { 1 } else { -1 }
-                    } else {
-                        step
-                    }
-                } else {
-                    0
-                };
-                if lines != 0 {
-                    if let Some(sid) = c.active_tab_id.clone() {
-                        if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
-                            tab.scroll_by(lines);
+                let (row, col) = c.px_to_cell(x, y);
+                let Some(sid) = c.active_tab_id.clone() else { return };
+                let mut write_bytes: Option<Vec<u8>> = None;
+                let mut scrolled_history = false;
+                if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                    if tab.mouse_reporting_active() || tab.is_alternate_screen() {
+                        const TUI_STEP_PX: f32 = 18.0;
+                        tab.scroll_accum_y += delta_y;
+                        let mut steps = (tab.scroll_accum_y / TUI_STEP_PX) as isize;
+                        if steps != 0 {
+                            tab.scroll_accum_y -= (steps as f32) * TUI_STEP_PX;
+                        } else if delta_y.abs() >= 12.0 {
+                            steps = if delta_y > 0.0 { 1 } else { -1 };
+                            tab.scroll_accum_y = 0.0;
                         }
-                        c.refresh_active_terminal_ui();
+                        if steps != 0 {
+                            write_bytes = tab.scroll_input_bytes(steps, row, col);
+                        }
+                    } else if delta_y.abs() > 0.01 {
+                        let step = (delta_y / 12.0).round() as isize;
+                        let lines = if step == 0 {
+                            if delta_y > 0.0 { 1 } else { -1 }
+                        } else {
+                            step
+                        };
+                        tab.scroll_by(lines);
+                        scrolled_history = true;
                     }
+                }
+                if let Some(bytes) = write_bytes {
+                    let ssh = c.ssh.clone();
+                    c.rt.spawn(async move {
+                        ssh.write(&sid, bytes).await;
+                    });
+                } else if scrolled_history {
+                    c.refresh_active_terminal_ui();
                 }
             });
         }
@@ -2565,11 +2584,24 @@ impl AppController {
     fn handle_term_pointer_down(&mut self, x: f32, y: f32) {
         let cell = self.px_to_cell(x, y);
         if let Some(sid) = self.active_tab_id.clone() {
+            let mut mouse_bytes = None;
             if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
-                tab.selection = Some((cell, cell));
-                tab.dirty = true;
+                if let Some(bytes) = tab.mouse_click_bytes(cell.0, cell.1, true) {
+                    mouse_bytes = Some(bytes);
+                    tab.selection = None;
+                } else {
+                    tab.selection = Some((cell, cell));
+                    tab.dirty = true;
+                }
             }
-            self.refresh_active_terminal_ui();
+            if let Some(bytes) = mouse_bytes {
+                let ssh = self.ssh.clone();
+                self.rt.spawn(async move {
+                    ssh.write(&sid, bytes).await;
+                });
+            } else {
+                self.refresh_active_terminal_ui();
+            }
         }
     }
 
@@ -2577,12 +2609,39 @@ impl AppController {
         let cell = self.px_to_cell(x, y);
         if let Some(sid) = self.active_tab_id.clone() {
             if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                if tab.mouse_reporting_active() {
+                    return;
+                }
                 if let Some((start, _)) = tab.selection {
                     tab.selection = Some((start, cell));
                     tab.dirty = true;
                 }
             }
             self.refresh_active_terminal_ui();
+        }
+    }
+
+    fn handle_term_pointer_up(&mut self, x: f32, y: f32) {
+        let cell = self.px_to_cell(x, y);
+        if let Some(sid) = self.active_tab_id.clone() {
+            let mut mouse_bytes = None;
+            if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                mouse_bytes = tab.mouse_click_bytes(cell.0, cell.1, false);
+                if mouse_bytes.is_none() {
+                    if let Some((start, _)) = tab.selection {
+                        tab.selection = Some((start, cell));
+                        tab.dirty = true;
+                    }
+                }
+            }
+            if let Some(bytes) = mouse_bytes {
+                let ssh = self.ssh.clone();
+                self.rt.spawn(async move {
+                    ssh.write(&sid, bytes).await;
+                });
+            } else {
+                self.refresh_active_terminal_ui();
+            }
         }
     }
 

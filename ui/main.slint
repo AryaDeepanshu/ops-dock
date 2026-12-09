@@ -362,7 +362,7 @@ export component AppWindow inherits Window {
     callback term-pointer-down(float, float);
     callback term-pointer-move(float, float);
     callback term-pointer-up(float, float);
-    callback term-scroll(float);
+    callback term-scroll(float, float, float);
     callback term-jump-bottom();
     callback term-save-log();
     callback term-clear();
@@ -530,7 +530,7 @@ export component AppWindow inherits Window {
 
     // ── Software Updates ──
     in-out property <bool> show-update-modal: false;
-    in-out property <string> update-current-version: "0.2.0";
+    in-out property <string> update-current-version: "0.2.1";
     in-out property <string> update-latest-version;
     in-out property <bool> update-available: false;
     in-out property <bool> update-has-asset: false;
@@ -1510,7 +1510,7 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                     scroll-event(ev) => {
-                                        root.term-scroll(ev.delta-y / 1px);
+                                        root.term-scroll(ev.delta-y / 1px, self.mouse-x / 1px, self.mouse-y / 1px);
                                         accept
                                     }
                                 }

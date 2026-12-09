@@ -108,6 +108,7 @@ pub struct TerminalTabState {
     pub cols: u16,
     pub rows: u16,
     pub scroll_offset: usize,
+    pub scroll_accum_y: f32,
     pub selection: Option<((u16, u16), (u16, u16))>,
     pub search_query: String,
     /// Sorted matches as (global_line_index_from_oldest_scrollback, char_col)
@@ -136,6 +137,7 @@ impl TerminalTabState {
             cols: 110,
             rows: 32,
             scroll_offset: 0,
+            scroll_accum_y: 0.0,
             selection: None,
             search_query: String::new(),
             search_matches: Vec::new(),
@@ -150,6 +152,65 @@ impl TerminalTabState {
 
     pub fn is_application_cursor(&self) -> bool {
         self.parser.screen().application_cursor()
+    }
+
+    pub fn mouse_reporting_active(&self) -> bool {
+        self.parser.screen().mouse_protocol_mode() != vt100::MouseProtocolMode::None
+    }
+
+    pub fn mouse_click_bytes(&self, row: u16, col: u16, press: bool) -> Option<Vec<u8>> {
+        if !self.mouse_reporting_active() {
+            return None;
+        }
+        let r = row.min(self.rows.saturating_sub(1));
+        let c = col.min(self.cols.saturating_sub(1));
+        Some(encode_mouse_event(
+            self.parser.screen().mouse_protocol_encoding(),
+            0,
+            c,
+            r,
+            press,
+        ))
+    }
+
+    /// Translate mouse-wheel scrolling into terminal input when inside an alternate-screen
+    /// TUI (`nano`, `less`, `man`, `vim`) or when mouse reporting (`nano -m`, `htop`) is enabled.
+    /// Returns `None` in normal shell mode so the viewport scrolls session history instead.
+    pub fn scroll_input_bytes(&self, lines: isize, row: u16, col: u16) -> Option<Vec<u8>> {
+        if lines == 0 {
+            return None;
+        }
+        let up = lines > 0;
+        let steps = lines.unsigned_abs().min(8);
+
+        if self.mouse_reporting_active() {
+            let btn = if up { 64 } else { 65 };
+            let enc = self.parser.screen().mouse_protocol_encoding();
+            let r = row.min(self.rows.saturating_sub(1));
+            let c = col.min(self.cols.saturating_sub(1));
+            let single = encode_mouse_event(enc, btn, c, r, true);
+            let mut out = Vec::with_capacity(single.len() * steps);
+            for _ in 0..steps {
+                out.extend_from_slice(&single);
+            }
+            return Some(out);
+        }
+
+        if self.is_alternate_screen() {
+            let seq: &[u8] = match (up, self.is_application_cursor()) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            let mut out = Vec::with_capacity(seq.len() * steps);
+            for _ in 0..steps {
+                out.extend_from_slice(seq);
+            }
+            return Some(out);
+        }
+
+        None
     }
 
     /// Process incoming SSH bytes while ensuring older terminal output is NEVER
@@ -734,6 +795,42 @@ fn ansi_256_color(idx: u8, _is_fg: bool) -> Rgba8Pixel {
 /// Supports macOS Option+Left/Right (word jump), Command+Left/Right (line start/end),
 /// Option+Backspace / Command+Backspace in normal terminal mode while keeping
 /// alternate-screen / full-screen TUI apps (like `nano`, `vim`, `htop`) unaffected.
+fn encode_mouse_event(
+    encoding: vt100::MouseProtocolEncoding,
+    button: u8,
+    col: u16,
+    row: u16,
+    press: bool,
+) -> Vec<u8> {
+    let col1 = col.saturating_add(1);
+    let row1 = row.saturating_add(1);
+    match encoding {
+        vt100::MouseProtocolEncoding::Sgr => {
+            let suffix = if press { 'M' } else { 'm' };
+            format!("\x1b[<{button};{col1};{row1}{suffix}").into_bytes()
+        }
+        vt100::MouseProtocolEncoding::Utf8 => {
+            let cb = if press { button } else { 3 };
+            let mut s = String::from("\x1b[M");
+            s.push((32 + cb) as char);
+            s.push(char::from_u32(32 + (col1 as u32).min(2015)).unwrap_or(' '));
+            s.push(char::from_u32(32 + (row1 as u32).min(2015)).unwrap_or(' '));
+            s.into_bytes()
+        }
+        vt100::MouseProtocolEncoding::Default => {
+            let cb = if press { button } else { 3 };
+            vec![
+                0x1b,
+                b'[',
+                b'M',
+                32u8.saturating_add(cb),
+                32u8.saturating_add(col1.min(223) as u8),
+                32u8.saturating_add(row1.min(223) as u8),
+            ]
+        }
+    }
+}
+
 pub fn key_event_to_bytes(
     text: &str,
     slint_ctrl: bool,
@@ -1033,5 +1130,27 @@ mod tests {
             assert_eq!(key_event_to_bytes(&left, true, false, false, false, false), Some(b"\x01".to_vec()));
             assert_eq!(key_event_to_bytes(&right, true, false, false, false, false), Some(b"\x05".to_vec()));
         }
+    }
+
+    #[test]
+    fn nano_and_tui_scroll_wheel_routing() {
+        let mut tab = TerminalTabState::new("srv-1".into(), "Test".into());
+
+        // Normal shell: scroll returns None (uses scrollback instead)
+        assert_eq!(tab.scroll_input_bytes(1, 5, 10), None);
+
+        // Alternate screen (default nano): scroll up/down emits Up/Down arrows
+        tab.process_bytes(b"\x1b[?1049h");
+        assert!(tab.is_alternate_screen());
+        assert_eq!(tab.scroll_input_bytes(1, 5, 10), Some(b"\x1b[A".to_vec()));
+        assert_eq!(tab.scroll_input_bytes(-2, 5, 10), Some(b"\x1b[B\x1b[B".to_vec()));
+
+        // Mouse reporting enabled (nano -m / vim / htop) with SGR encoding
+        tab.process_bytes(b"\x1b[?1000h\x1b[?1006h");
+        assert!(tab.mouse_reporting_active());
+        assert_eq!(tab.scroll_input_bytes(1, 4, 9), Some(b"\x1b[<64;10;5M".to_vec()));
+        assert_eq!(tab.scroll_input_bytes(-1, 4, 9), Some(b"\x1b[<65;10;5M".to_vec()));
+        assert_eq!(tab.mouse_click_bytes(4, 9, true), Some(b"\x1b[<0;10;5M".to_vec()));
+        assert_eq!(tab.mouse_click_bytes(4, 9, false), Some(b"\x1b[<0;10;5m".to_vec()));
     }
 }
