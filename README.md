@@ -2,6 +2,16 @@
 
 A lightweight, native macOS SSH/SFTP deployment assistant built with **Rust**, **Slint**, **russh**, **russh-sftp**, **vt100**, and **SQLite + Argon2id + AES-256-GCM**.
 
+## Install (macOS)
+1. Download **`OpsDock-<version>-macos-universal.dmg`** (works on both Apple Silicon and Intel Macs) from [GitHub Releases](https://github.com/AryaDeepanshu/ops-dock/releases/latest).
+2. Open the `.dmg` and drag **OpsDock** into your **Applications** folder.
+3. **First launch (unsigned app notice):** Because OpsDock is currently ad-hoc signed without an Apple Developer ID certificate, macOS Gatekeeper may show *"cannot be verified"* or *"is damaged"* on first open. Clear the quarantine flag once in Terminal:
+   ```bash
+   xattr -cr /Applications/OpsDock.app
+   ```
+   *(Alternatively, go to **System Settings → Privacy & Security → Open Anyway**.)*
+4. **Updating later:** Click **Check updates → Download & Install** inside OpsDock's sidebar footer. Future updates install cleanly and keep your encrypted `vault.db` intact.
+
 ## Key Improvements Over Electron Version
 - **Minimal resource footprint**: Native binary with Slint UI + custom GPU/CPU-rasterized VT100 terminal (no Chromium, no Node.js runtime).
 - **Zero external database requirement**: Embedded SQLite (`rusqlite` bundled) stored internally at `~/Library/Application Support/com.opsdock.app/vault.db` (no PostgreSQL installation or daemon needed; automatically migrates existing `com.deployment-assistant.app` vaults).
