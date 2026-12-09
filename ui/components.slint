@@ -165,29 +165,42 @@ export component SearchBox inherits Rectangle {
             horizontal-stretch: 1;
             clip: true;
 
-            if root.text == "": Text {
-                x: 0px;
-                width: parent.width;
-                height: parent.height;
-                text: root.placeholder;
-                color: #64748b;
-                font-size: 12px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-
-            inp := TextInput {
+            FocusScope {
                 width: 100%;
                 height: 100%;
-                text <=> root.text;
-                color: #f8fafc;
-                font-size: 12px;
-                vertical-alignment: center;
-                single-line: true;
-                selection-background-color: #2563eb66;
-                selection-foreground-color: #ffffff;
-                edited => { root.edited(self.text); }
-                accepted => { root.accepted(); }
+
+                key-pressed(ev) => {
+                    if (ev.modifiers.control || ev.modifiers.meta) && !ev.modifiers.alt
+                       && (ev.text == "f" || ev.text == "F" || ev.text == "\u{0006}") {
+                        return reject;
+                    }
+                    accept
+                }
+
+                if root.text == "": Text {
+                    x: 0px;
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.placeholder;
+                    color: #64748b;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                inp := TextInput {
+                    width: 100%;
+                    height: 100%;
+                    text <=> root.text;
+                    color: #f8fafc;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: #2563eb66;
+                    selection-foreground-color: #ffffff;
+                    edited => { root.edited(self.text); }
+                    accepted => { root.accepted(); }
+                }
             }
         }
 

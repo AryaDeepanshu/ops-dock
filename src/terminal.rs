@@ -736,6 +736,23 @@ fn ansi_256_color(idx: u8, _is_fg: bool) -> Rgba8Pixel {
 /// alternate-screen / full-screen TUI apps (like `nano`, `vim`, `htop`) unaffected.
 pub fn key_event_to_bytes(
     text: &str,
+    slint_ctrl: bool,
+    alt: bool,
+    slint_meta: bool,
+    alt_screen: bool,
+    app_cursor: bool,
+) -> Option<Vec<u8>> {
+    // Slint swaps Command <-> Control on macOS (`modifiers.control` = Cmd, `modifiers.meta` = Ctrl).
+    #[cfg(target_os = "macos")]
+    let (ctrl, meta) = (slint_meta, slint_ctrl);
+    #[cfg(not(target_os = "macos"))]
+    let (ctrl, meta) = (slint_ctrl, slint_meta);
+
+    key_event_to_bytes_physical(text, ctrl, alt, meta, alt_screen, app_cursor)
+}
+
+pub fn key_event_to_bytes_physical(
+    text: &str,
     ctrl: bool,
     alt: bool,
     meta: bool,
@@ -745,6 +762,19 @@ pub fn key_event_to_bytes(
     use slint::platform::Key;
 
     if let Some(ch) = text.chars().next() {
+        // Ignore bare modifier presses / CapsLock
+        if ch == char::from(Key::Shift)
+            || ch == char::from(Key::ShiftR)
+            || ch == char::from(Key::Control)
+            || ch == char::from(Key::ControlR)
+            || ch == char::from(Key::Alt)
+            || ch == char::from(Key::AltGr)
+            || ch == char::from(Key::Meta)
+            || ch == char::from(Key::MetaR)
+            || ch == char::from(Key::CapsLock)
+        {
+            return None;
+        }
         // Navigation keys with macOS Option / Command support
         if ch == char::from(Key::LeftArrow) {
             if !alt_screen {
@@ -956,40 +986,52 @@ mod tests {
         use slint::platform::Key;
         let left: String = char::from(Key::LeftArrow).into();
         let right: String = char::from(Key::RightArrow).into();
+        let shift: String = char::from(Key::Shift).into();
 
-        // Normal terminal: Option+Left/Right jumps word, Cmd+Left/Right jumps line
+        // Bare modifier presses never send terminal garbage
+        assert_eq!(key_event_to_bytes(&shift, false, false, false, false, false), None);
+
+        // Normal terminal physical modifiers: Option+Left/Right jumps word, Cmd+Left/Right jumps line
         assert_eq!(
-            key_event_to_bytes(&left, false, true, false, false, false),
+            key_event_to_bytes_physical(&left, false, true, false, false, false),
             Some(b"\x1bb".to_vec())
         );
         assert_eq!(
-            key_event_to_bytes(&right, false, true, false, false, false),
+            key_event_to_bytes_physical(&right, false, true, false, false, false),
             Some(b"\x1bf".to_vec())
         );
         assert_eq!(
-            key_event_to_bytes(&left, false, false, true, false, false),
+            key_event_to_bytes_physical(&left, false, false, true, false, false),
             Some(b"\x01".to_vec())
         );
         assert_eq!(
-            key_event_to_bytes(&right, false, false, true, false, false),
+            key_event_to_bytes_physical(&right, false, false, true, false, false),
             Some(b"\x05".to_vec())
         );
 
         // Alternate screen (e.g. nano/vim): preserves standard TUI sequences & application cursor
         assert_eq!(
-            key_event_to_bytes(&left, false, false, false, true, true),
+            key_event_to_bytes_physical(&left, false, false, false, true, true),
             Some(b"\x1bOD".to_vec())
         );
         assert_eq!(
-            key_event_to_bytes(&left, false, true, false, true, false),
+            key_event_to_bytes_physical(&left, false, true, false, true, false),
             Some(b"\x1b[1;3D".to_vec())
         );
 
-        // Ctrl+C / Ctrl+Z work whether Slint passes 'c'/'z' or raw control bytes \x03/\x1a
-        assert_eq!(key_event_to_bytes("c", true, false, false, false, false), Some(vec![0x03]));
-        assert_eq!(key_event_to_bytes("C", true, false, false, false, false), Some(vec![0x03]));
-        assert_eq!(key_event_to_bytes("\u{0003}", true, false, false, false, false), Some(vec![0x03]));
-        assert_eq!(key_event_to_bytes("z", true, false, false, false, false), Some(vec![0x1a]));
-        assert_eq!(key_event_to_bytes("\u{001a}", true, false, false, false, false), Some(vec![0x1a]));
+        // Physical Ctrl+C / Ctrl+Z emit 0x03 / 0x1a
+        assert_eq!(key_event_to_bytes_physical("c", true, false, false, false, false), Some(vec![0x03]));
+        assert_eq!(key_event_to_bytes_physical("C", true, false, false, false, false), Some(vec![0x03]));
+        assert_eq!(key_event_to_bytes_physical("\u{0003}", true, false, false, false, false), Some(vec![0x03]));
+        assert_eq!(key_event_to_bytes_physical("z", true, false, false, false, false), Some(vec![0x1a]));
+        assert_eq!(key_event_to_bytes_physical("\u{001a}", true, false, false, false, false), Some(vec![0x1a]));
+
+        // Slint macOS-swapped modifiers: slint_meta=true means physical Ctrl; slint_ctrl=true means physical Cmd
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(key_event_to_bytes("c", false, false, true, false, false), Some(vec![0x03]));
+            assert_eq!(key_event_to_bytes(&left, true, false, false, false, false), Some(b"\x01".to_vec()));
+            assert_eq!(key_event_to_bytes(&right, true, false, false, false, false), Some(b"\x05".to_vec()));
+        }
     }
 }

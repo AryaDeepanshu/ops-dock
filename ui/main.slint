@@ -527,23 +527,38 @@ export component AppWindow inherits Window {
     callback imp-submit();
     callback imp-cancel();
 
+    function is-modifier-key(t: string) -> bool {
+        return t == Key.Shift || t == Key.ShiftR
+            || t == Key.Control || t == Key.ControlR
+            || t == Key.Alt || t == Key.AltGr
+            || t == Key.Meta || t == Key.MetaR
+            || t == Key.CapsLock;
+    }
+
     function handle-term-key(ev: KeyEvent) -> EventResult {
-        if (ev.modifiers.meta || ev.modifiers.control) && !ev.modifiers.alt
+        if root.is-modifier-key(ev.text) {
+            return accept;
+        }
+        // On macOS, Slint maps physical Command -> ev.modifiers.control
+        // and physical Control -> ev.modifiers.meta.
+        if (ev.modifiers.control || ev.modifiers.meta) && !ev.modifiers.alt
            && (ev.text == "f" || ev.text == "F" || ev.text == "\u{0006}") {
             root.term-show-search = true;
             root.term-search-focus-tick += 1;
             return accept;
         }
-        if ev.modifiers.meta && !ev.modifiers.control && !ev.modifiers.alt {
-            if ev.text == "v" || ev.text == "V" || ev.text == "\u{0016}" {
+        // Physical Cmd+C / Cmd+V -> copy selection / paste clipboard
+        if ev.modifiers.control && !ev.modifiers.meta && !ev.modifiers.alt {
+            if ev.text == "v" || ev.text == "V" {
                 root.term-paste();
                 return accept;
             }
-            if ev.text == "c" || ev.text == "C" || ev.text == "\u{0003}" {
+            if ev.text == "c" || ev.text == "C" {
                 root.term-copy();
                 return accept;
             }
         }
+        // Everything else (including Physical Ctrl+C [modifiers.meta], Opt/Cmd+Left/Right)
         root.term-key-pressed(ev);
         accept
     }
@@ -660,6 +675,9 @@ export component AppWindow inherits Window {
         height: 100%;
 
         key-pressed(event) => {
+            if root.is-modifier-key(event.text) {
+                return reject;
+            }
             if !show-server-modal && !show-hostkey-modal && !show-confirm-modal && !show-prompt-modal
                && !show-import-modal && !show-project-modal && !show-cmd-step-form && !show-mstep-form
                && active-tab-id != "" && active-panel == "terminal" {
@@ -1240,6 +1258,12 @@ export component AppWindow inherits Window {
                                                 return accept;
                                             }
                                             reject
+                                        }
+
+                                        // Absorb unhandled keys (bare Shift/Command/Control/etc.) inside Find
+                                        // so focus never jumps out of the search box while typing uppercase or Cmd+A.
+                                        key-pressed(ev) => {
+                                            accept
                                         }
 
                                         if root.term-search-query == "": Text {
