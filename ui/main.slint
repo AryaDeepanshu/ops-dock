@@ -289,6 +289,7 @@ component FilePane inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Deployment Assistant";
+    icon: @image-url("icons/app-logo.png");
     min-width: 1040px;
     min-height: 660px;
     preferred-width: 1360px;
@@ -541,19 +542,11 @@ export component AppWindow inherits Window {
 
                 HorizontalLayout {
                     alignment: center;
-                    Rectangle {
-                        width: 44px;
-                        height: 44px;
-                        border-radius: 11px;
-                        background: #3b82f620;
-                        border-width: 1px;
-                        border-color: #3b82f644;
-                        Image {
-                            width: 22px;
-                            height: 22px;
-                            source: @image-url("icons/lock.svg");
-                            colorize: #60a5fa;
-                        }
+                    Image {
+                        width: 60px;
+                        height: 60px;
+                        source: @image-url("icons/app-logo.png");
+                        image-fit: contain;
                     }
                 }
 
@@ -653,12 +646,12 @@ export component AppWindow inherits Window {
                         if !sidebar-collapsed: HorizontalLayout {
                             spacing: 7px;
                             Rectangle {
-                                width: 14px;
+                                width: 20px;
                                 Image {
-                                    width: 14px;
-                                    height: 14px;
-                                    source: @image-url("icons/server.svg");
-                                    colorize: #60a5fa;
+                                    width: 20px;
+                                    height: 20px;
+                                    source: @image-url("icons/app-logo.png");
+                                    image-fit: contain;
                                 }
                             }
                             Text {
@@ -1079,19 +1072,11 @@ export component AppWindow inherits Window {
                         spacing: 12px;
                         HorizontalLayout {
                             alignment: center;
-                            Rectangle {
-                                width: 52px;
-                                height: 52px;
-                                border-radius: 14px;
-                                background: #151d2e;
-                                border-width: 1px;
-                                border-color: #243044;
-                                Image {
-                                    width: 24px;
-                                    height: 24px;
-                                    source: @image-url("icons/terminal.svg");
-                                    colorize: #60a5fa;
-                                }
+                            Image {
+                                width: 64px;
+                                height: 64px;
+                                source: @image-url("icons/app-logo.png");
+                                image-fit: contain;
                             }
                         }
                         Text {
