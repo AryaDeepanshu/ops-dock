@@ -304,11 +304,16 @@ export component AppWindow inherits Window {
     in-out property <string> unlock-error;
     in property <bool> unlock-busy: false;
     in property <string> vault-path-label;
+    in-out property <int> unlock-focus-tick: 0;
     callback unlock-submit();
     callback lock-vault();
 
     // ── Sidebar / Projects / Servers ──
     in-out property <bool> sidebar-collapsed: false;
+    in-out property <bool> hover-tip-visible: false;
+    in-out property <string> hover-tip-name;
+    in-out property <string> hover-tip-sub;
+    in-out property <length> hover-tip-y;
     in-out property <string> server-search;
     in-out property <bool> show-project-modal: false;
     in-out property <string> new-project-name;
@@ -345,6 +350,8 @@ export component AppWindow inherits Window {
     in-out property <bool> term-show-search: false;
     in-out property <string> term-search-query;
     in property <string> term-search-count;
+    in-out property <int> term-focus-tick: 0;
+    in-out property <int> term-search-focus-tick: 0;
     in property <bool> term-is-scrolled: false;
     in property <string> term-scroll-info;
     in property <float> term-scroll-thumb-y: 0.0;
@@ -520,6 +527,27 @@ export component AppWindow inherits Window {
     callback imp-submit();
     callback imp-cancel();
 
+    function handle-term-key(ev: KeyEvent) -> EventResult {
+        if (ev.modifiers.meta || ev.modifiers.control) && !ev.modifiers.alt
+           && (ev.text == "f" || ev.text == "F" || ev.text == "\u{0006}") {
+            root.term-show-search = true;
+            root.term-search-focus-tick += 1;
+            return accept;
+        }
+        if ev.modifiers.meta && !ev.modifiers.control && !ev.modifiers.alt {
+            if ev.text == "v" || ev.text == "V" || ev.text == "\u{0016}" {
+                root.term-paste();
+                return accept;
+            }
+            if ev.text == "c" || ev.text == "C" || ev.text == "\u{0003}" {
+                root.term-copy();
+                return accept;
+            }
+        }
+        root.term-key-pressed(ev);
+        accept
+    }
+
     // ════════════════════════════════════════════════════════════════════════
     // LOCK / FIRST-RUN SCREEN
     // ════════════════════════════════════════════════════════════════════════
@@ -567,11 +595,14 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                 }
 
-                LineEdit {
+                lock-pw-input := LineEdit {
                     text <=> root.unlock-password;
                     input-type: InputType.password;
                     placeholder-text: is-first-run ? "Create master password" : "Master password";
                     font-size: 13px;
+                    property <int> focus-gen: root.unlock-focus-tick;
+                    init => { self.focus(); }
+                    changed focus-gen => { self.focus(); }
                     accepted => {
                         if !is-first-run { root.unlock-submit(); }
                     }
@@ -624,7 +655,21 @@ export component AppWindow inherits Window {
     // ════════════════════════════════════════════════════════════════════════
     // MAIN APPLICATION WORKSPACE
     // ════════════════════════════════════════════════════════════════════════
-    if is-unlocked: HorizontalLayout {
+    if is-unlocked: workspace-focus := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if !show-server-modal && !show-hostkey-modal && !show-confirm-modal && !show-prompt-modal
+               && !show-import-modal && !show-project-modal && !show-cmd-step-form && !show-mstep-form
+               && active-tab-id != "" && active-panel == "terminal" {
+                root.term-focus-tick += 1;
+                return root.handle-term-key(event);
+            }
+            reject
+        }
+
+    HorizontalLayout {
         width: 100%;
         height: 100%;
 
@@ -679,7 +724,10 @@ export component AppWindow inherits Window {
                             }
                             IconBtn {
                                 icon: sidebar-collapsed ? @image-url("icons/chevrons-right.svg") : @image-url("icons/chevrons-left.svg");
-                                clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+                                clicked => {
+                                    root.sidebar-collapsed = !root.sidebar-collapsed;
+                                    root.hover-tip-visible = false;
+                                }
                             }
                         }
                     }
@@ -808,7 +856,7 @@ export component AppWindow inherits Window {
                             y: 5px;
                             border-radius: 10px;
                             border-width: active-tab-id == item.id ? 2px : 1px;
-                            border-color: active-tab-id == item.id ? #ffffff : #2b3952;
+                            border-color: active-tab-id == item.id ? #ffffff : (col-ta.has-hover ? #60a5fa : #2b3952);
                             background: item.project_color_val;
                             clip: true;
                             Text {
@@ -819,9 +867,22 @@ export component AppWindow inherits Window {
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
-                            TouchArea {
+                            col-ta := TouchArea {
                                 mouse-cursor: pointer;
-                                clicked => { root.select-server(item.id); }
+                                changed has-hover => {
+                                    if self.has-hover {
+                                        root.hover-tip-name = item.label;
+                                        root.hover-tip-sub = item.username + "@" + item.host + ":" + item.port;
+                                        root.hover-tip-y = self.absolute-position.y;
+                                        root.hover-tip-visible = true;
+                                    } else if root.hover-tip-name == item.label {
+                                        root.hover-tip-visible = false;
+                                    }
+                                }
+                                clicked => {
+                                    root.hover-tip-visible = false;
+                                    root.select-server(item.id);
+                                }
                             }
                         }
 
@@ -1143,15 +1204,72 @@ export component AppWindow inherits Window {
 
                             if term-show-search: HorizontalLayout {
                                 spacing: 4px;
-                                padding-top: 5px;
-                                padding-bottom: 5px;
-                                LineEdit {
-                                    width: 165px;
-                                    text <=> root.term-search-query;
-                                    placeholder-text: "Search full session...";
-                                    font-size: 11px;
-                                    edited(t) => { root.term-search-changed(t); }
-                                    accepted => { root.term-search-next(); }
+                                padding-top: 6px;
+                                padding-bottom: 6px;
+                                Rectangle {
+                                    width: 190px;
+                                    height: 26px;
+                                    background: #0b0f17;
+                                    border-radius: 6px;
+                                    border-width: 1px;
+                                    border-color: term-search-inp.has-focus ? #3b82f6 : #2b3952;
+                                    clip: true;
+
+                                    FocusScope {
+                                        width: 100%;
+                                        height: 100%;
+                                        capture-key-pressed(ev) => {
+                                            if ev.text == Key.Return {
+                                                if ev.modifiers.shift {
+                                                    root.term-search-prev();
+                                                } else {
+                                                    root.term-search-next();
+                                                }
+                                                return accept;
+                                            }
+                                            if ev.text == Key.Escape {
+                                                root.term-show-search = false;
+                                                root.term-search-query = "";
+                                                root.term-search-changed("");
+                                                root.term-focus-tick += 1;
+                                                return accept;
+                                            }
+                                            if (ev.modifiers.meta || ev.modifiers.control) && !ev.modifiers.alt
+                                               && (ev.text == "f" || ev.text == "F" || ev.text == "\u{0006}") {
+                                                term-search-inp.focus();
+                                                return accept;
+                                            }
+                                            reject
+                                        }
+
+                                        if root.term-search-query == "": Text {
+                                            x: 8px;
+                                            width: parent.width - 14px;
+                                            height: parent.height;
+                                            text: "Search full session...";
+                                            color: #64748b;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+
+                                        term-search-inp := TextInput {
+                                            x: 8px;
+                                            width: parent.width - 14px;
+                                            height: parent.height;
+                                            text <=> root.term-search-query;
+                                            color: #f8fafc;
+                                            font-size: 11px;
+                                            vertical-alignment: center;
+                                            single-line: true;
+                                            selection-background-color: #2563eb66;
+                                            selection-foreground-color: #ffffff;
+                                            property <int> focus-gen: root.term-search-focus-tick;
+                                            init => { self.focus(); }
+                                            changed focus-gen => { self.focus(); }
+                                            edited => { root.term-search-changed(self.text); }
+                                        }
+                                    }
                                 }
                                 if term-search-count != "": Text {
                                     text: root.term-search-count;
@@ -1168,6 +1286,7 @@ export component AppWindow inherits Window {
                                         root.term-show-search = false;
                                         root.term-search-query = "";
                                         root.term-search-changed("");
+                                        root.term-focus-tick += 1;
                                     }
                                 }
                             }
@@ -1181,42 +1300,67 @@ export component AppWindow inherits Window {
                                     icon: @image-url("icons/search.svg");
                                     label: "Find";
                                     active: term-show-search;
-                                    clicked => { root.term-show-search = !root.term-show-search; }
+                                    clicked => {
+                                        root.term-show-search = !root.term-show-search;
+                                        if root.term-show-search {
+                                            root.term-search-focus-tick += 1;
+                                        } else {
+                                            root.term-focus-tick += 1;
+                                        }
+                                    }
                                 }
                                 ToolBtn {
                                     has-icon: true;
                                     icon: @image-url("icons/save.svg");
                                     label: "Save Log";
-                                    clicked => { root.term-save-log(); }
+                                    clicked => {
+                                        root.term-save-log();
+                                        root.term-focus-tick += 1;
+                                    }
                                 }
                                 ToolBtn {
                                     has-icon: true;
                                     icon: @image-url("icons/copy.svg");
                                     label: "Copy";
-                                    clicked => { root.term-copy(); }
+                                    clicked => {
+                                        root.term-copy();
+                                        root.term-focus-tick += 1;
+                                    }
                                 }
                                 ToolBtn {
                                     has-icon: true;
                                     icon: @image-url("icons/clipboard.svg");
                                     label: "Paste";
                                     enabled: term-conn-state == 1;
-                                    clicked => { root.term-paste(); }
+                                    clicked => {
+                                        root.term-paste();
+                                        root.term-focus-tick += 1;
+                                    }
                                 }
                                 ToolBtn {
                                     has-icon: true;
                                     icon: @image-url("icons/eraser.svg");
                                     label: "Clear";
-                                    clicked => { root.term-clear(); }
+                                    clicked => {
+                                        root.term-clear();
+                                        root.term-focus-tick += 1;
+                                    }
                                 }
                                 ToolBtn {
                                     label: "Ctrl+C";
                                     enabled: term-conn-state == 1;
-                                    clicked => { root.term-ctrl-c(); }
+                                    clicked => {
+                                        root.term-ctrl-c();
+                                        root.term-focus-tick += 1;
+                                    }
                                 }
                                 ToolBtn {
                                     label: "Ctrl+Z";
                                     enabled: term-conn-state == 1;
-                                    clicked => { root.term-ctrl-z(); }
+                                    clicked => {
+                                        root.term-ctrl-z();
+                                        root.term-focus-tick += 1;
+                                    }
                                 }
                             }
                         }
@@ -1243,22 +1387,12 @@ export component AppWindow inherits Window {
                             term-focus := FocusScope {
                                 horizontal-stretch: 1;
                                 height: 100%;
+                                property <int> focus-gen: root.term-focus-tick;
+                                init => { self.focus(); }
+                                changed focus-gen => { self.focus(); }
 
                                 key-pressed(event) => {
-                                    if event.modifiers.meta && event.text == "f" {
-                                        root.term-show-search = !root.term-show-search;
-                                        return accept;
-                                    }
-                                    if event.modifiers.meta && event.text == "v" {
-                                        root.term-paste();
-                                        return accept;
-                                    }
-                                    if event.modifiers.meta && event.text == "c" {
-                                        root.term-copy();
-                                        return accept;
-                                    }
-                                    root.term-key-pressed(event);
-                                    accept
+                                    root.handle-term-key(event)
                                 }
 
                                 TouchArea {
@@ -1809,6 +1943,40 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
+            }
+        }
+    }
+    }
+
+    // Floating tooltip for collapsed left sidebar server tiles
+    if is-unlocked && sidebar-collapsed && hover-tip-visible: Rectangle {
+        x: 68px;
+        y: max(8px, min(root.hover-tip-y + 1px, root.height - 54px));
+        width: max(180px, tip-col.preferred-width + 20px);
+        height: 44px;
+        background: #0f172a;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: #3b82f688;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #000000bb;
+
+        tip-col := VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.hover-tip-name;
+                color: #f8fafc;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            Text {
+                text: root.hover-tip-sub;
+                color: #93c5fd;
+                font-size: 10px;
+                font-family: "Menlo";
             }
         }
     }

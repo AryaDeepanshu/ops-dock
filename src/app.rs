@@ -280,6 +280,17 @@ impl AppController {
         ui.set_is_first_run(first_run);
         ui.set_is_unlocked(false);
         ui.set_vault_path_label(format!("Vault: {}", db.db_path().display()).into());
+        ui.set_unlock_focus_tick(1);
+        {
+            let weak_focus = ui_weak.clone();
+            Timer::single_shot(Duration::from_millis(50), move || {
+                if let Some(win) = weak_focus.upgrade() {
+                    if !win.get_is_unlocked() {
+                        win.set_unlock_focus_tick(win.get_unlock_focus_tick() + 1);
+                    }
+                }
+            });
+        }
 
         let ctrl = Rc::new(RefCell::new(AppController {
             ui: ui_weak.clone(),
@@ -413,7 +424,18 @@ impl AppController {
                 if let Some(win) = c.ui.upgrade() {
                     win.set_open_tabs(ModelRc::new(VecModel::default()));
                     win.set_active_tab_id("".into());
+                    win.set_unlock_password("".into());
+                    win.set_unlock_error("".into());
+                    win.set_hover_tip_visible(false);
                     win.set_is_unlocked(false);
+                    let weak_focus = win.as_weak();
+                    Timer::single_shot(Duration::from_millis(50), move || {
+                        if let Some(w) = weak_focus.upgrade() {
+                            if !w.get_is_unlocked() {
+                                w.set_unlock_focus_tick(w.get_unlock_focus_tick() + 1);
+                            }
+                        }
+                    });
                 }
             });
         }
@@ -428,6 +450,7 @@ impl AppController {
                 }
                 if let Some(win) = c.ui.upgrade() {
                     win.set_show_hostkey_modal(false);
+                    win.set_term_focus_tick(win.get_term_focus_tick() + 1);
                 }
             });
         }
@@ -440,6 +463,7 @@ impl AppController {
                 }
                 if let Some(win) = c.ui.upgrade() {
                     win.set_show_hostkey_modal(false);
+                    win.set_term_focus_tick(win.get_term_focus_tick() + 1);
                 }
             });
         }
@@ -854,12 +878,23 @@ impl AppController {
         {
             let ctrl = ctrl.clone();
             ui.on_term_paste(move || {
-                let c = ctrl.borrow();
+                let mut c = ctrl.borrow_mut();
                 if let Some(sid) = c.active_tab_id.clone() {
                     if let Ok(mut cb) = arboard::Clipboard::new() {
                         if let Ok(text) = cb.get_text() {
-                            let ssh = c.ssh.clone();
-                            c.rt.spawn(async move { ssh.write(&sid, text.into_bytes()).await; });
+                            if !text.is_empty() {
+                                if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                                    if tab.scroll_offset > 0 {
+                                        tab.jump_to_bottom();
+                                    }
+                                    tab.selection = None;
+                                    tab.dirty = true;
+                                }
+                                let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+                                let ssh = c.ssh.clone();
+                                c.rt.spawn(async move { ssh.write(&sid, normalized.into_bytes()).await; });
+                                c.refresh_active_terminal_ui();
+                            }
                         }
                     }
                 }
@@ -1101,6 +1136,9 @@ impl AppController {
                 c.rt.spawn(async move {
                     ssh.write(&sid, payload.into_bytes()).await;
                 });
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_term_focus_tick(win.get_term_focus_tick() + 1);
+                }
             });
         }
         {
@@ -1128,6 +1166,9 @@ impl AppController {
                         ssh.write(&sid, payload.into_bytes()).await;
                     }
                 });
+                if let Some(win) = c.ui.upgrade() {
+                    win.set_term_focus_tick(win.get_term_focus_tick() + 1);
+                }
             });
         }
         {
@@ -2160,6 +2201,8 @@ impl AppController {
         if self.active_panel == "sftp" {
             self.ensure_sftp_connected(&server_id);
             self.sync_sftp_ui();
+        } else if let Some(win) = self.ui.upgrade() {
+            win.set_term_focus_tick(win.get_term_focus_tick() + 1);
         }
         self.refresh_active_terminal_ui();
     }
@@ -2221,6 +2264,9 @@ impl AppController {
                 self.sync_sftp_ui();
             }
         } else {
+            if let Some(win) = self.ui.upgrade() {
+                win.set_term_focus_tick(win.get_term_focus_tick() + 1);
+            }
             self.refresh_active_terminal_ui();
         }
     }

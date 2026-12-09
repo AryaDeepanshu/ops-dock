@@ -464,8 +464,11 @@ impl TerminalTabState {
             return None;
         }
         let screen = self.parser.screen();
+        let max_row = self.rows.saturating_sub(1);
+        let r_start = start.0.min(max_row);
+        let r_end = end.0.min(max_row);
         let mut out = String::new();
-        for r in start.0..=end.0 {
+        for r in r_start..=r_end {
             let c_start = if r == start.0 { start.1 } else { 0 };
             let c_end = if r == end.0 { end.1 } else { self.cols.saturating_sub(1) };
             let mut line = String::new();
@@ -480,7 +483,7 @@ impl TerminalTabState {
                 }
             }
             out.push_str(line.trim_end());
-            if r < end.0 {
+            if r < r_end {
                 out.push('\n');
             }
         }
@@ -869,6 +872,11 @@ pub fn key_event_to_bytes(
         }
 
         if ctrl {
+            // macOS winit can report ASCII control bytes (0x01..=0x1a) directly in KeyEvent.text
+            let raw = ch as u32;
+            if (1..=26).contains(&raw) {
+                return Some(vec![raw as u8]);
+            }
             let lower = ch.to_ascii_lowercase();
             if lower.is_ascii_lowercase() {
                 let code = (lower as u8) - b'a' + 1;
@@ -882,6 +890,15 @@ pub fn key_event_to_bytes(
             }
             if lower == ']' {
                 return Some(vec![0x1d]);
+            }
+            if lower == ' ' || lower == '2' || lower == '@' {
+                return Some(vec![0x00]);
+            }
+            if lower == '^' || lower == '6' {
+                return Some(vec![0x1e]);
+            }
+            if lower == '_' || lower == '-' {
+                return Some(vec![0x1f]);
             }
         }
         if meta {
@@ -967,5 +984,12 @@ mod tests {
             key_event_to_bytes(&left, false, true, false, true, false),
             Some(b"\x1b[1;3D".to_vec())
         );
+
+        // Ctrl+C / Ctrl+Z work whether Slint passes 'c'/'z' or raw control bytes \x03/\x1a
+        assert_eq!(key_event_to_bytes("c", true, false, false, false, false), Some(vec![0x03]));
+        assert_eq!(key_event_to_bytes("C", true, false, false, false, false), Some(vec![0x03]));
+        assert_eq!(key_event_to_bytes("\u{0003}", true, false, false, false, false), Some(vec![0x03]));
+        assert_eq!(key_event_to_bytes("z", true, false, false, false, false), Some(vec![0x1a]));
+        assert_eq!(key_event_to_bytes("\u{001a}", true, false, false, false, false), Some(vec![0x1a]));
     }
 }
