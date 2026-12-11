@@ -345,6 +345,10 @@ pub struct AppController {
     term_scale: f32,
     term_px_w: f32,
     term_px_h: f32,
+    term_pointer_pressed: bool,
+    term_drag_pos: (f32, f32),
+    term_autoscroll_accum: f32,
+    term_last_click: Option<(std::time::Instant, (usize, u16), u8)>,
 
     projects: Vec<Project>,
     servers: Vec<Server>,
@@ -428,6 +432,10 @@ impl AppController {
             term_scale: 2.0,
             term_px_w: 880.0,
             term_px_h: 560.0,
+            term_pointer_pressed: false,
+            term_drag_pos: (0.0, 0.0),
+            term_autoscroll_accum: 0.0,
+            term_last_click: None,
             projects: Vec::new(),
             servers: Vec::new(),
             collapsed_projects: HashSet::new(),
@@ -487,6 +495,10 @@ impl AppController {
 
             while let Ok(ev) = async_rx.try_recv() {
                 c.handle_async_event(ev);
+            }
+
+            if c.term_pointer_pressed {
+                c.step_term_drag_autoscroll();
             }
 
             if processed_ssh {
@@ -976,9 +988,9 @@ impl AppController {
         }
         {
             let ctrl = ctrl.clone();
-            ui.on_term_pointer_down(move |x, y| {
+            ui.on_term_pointer_down(move |x, y, shift| {
                 let mut c = ctrl.borrow_mut();
-                c.handle_term_pointer_down(x, y);
+                c.handle_term_pointer_down(x, y, shift);
             });
         }
         {
@@ -999,7 +1011,9 @@ impl AppController {
             let ctrl = ctrl.clone();
             ui.on_term_scroll(move |delta_y, x, y| {
                 let mut c = ctrl.borrow_mut();
+                c.term_drag_pos = (x, y);
                 let (row, col) = c.px_to_cell(x, y);
+                let pressing = c.term_pointer_pressed;
                 let Some(sid) = c.active_tab_id.clone() else { return };
                 let mut write_bytes: Option<Vec<u8>> = None;
                 let mut scrolled_history = false;
@@ -1025,6 +1039,13 @@ impl AppController {
                             step
                         };
                         tab.scroll_by(lines);
+                        if pressing {
+                            let global = tab.viewport_to_global(row, col);
+                            if let Some((start, _)) = tab.selection {
+                                tab.selection = Some((start, global));
+                                tab.dirty = true;
+                            }
+                        }
                         scrolled_history = true;
                     }
                 }
@@ -1034,6 +1055,18 @@ impl AppController {
                         ssh.write(&sid, bytes).await;
                     });
                 } else if scrolled_history {
+                    c.refresh_active_terminal_ui();
+                }
+            });
+        }
+        {
+            let ctrl = ctrl.clone();
+            ui.on_term_scroll_to(move |ratio| {
+                let mut c = ctrl.borrow_mut();
+                if let Some(sid) = c.active_tab_id.clone() {
+                    if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+                        tab.scroll_to_ratio(ratio);
+                    }
                     c.refresh_active_terminal_ui();
                 }
             });
@@ -1108,9 +1141,9 @@ impl AppController {
         {
             let ctrl = ctrl.clone();
             ui.on_term_copy(move || {
-                let c = ctrl.borrow();
-                if let Some(sid) = &c.active_tab_id {
-                    if let Some(tab) = c.open_tabs.iter().find(|t| &t.server_id == sid) {
+                let mut c = ctrl.borrow_mut();
+                if let Some(sid) = c.active_tab_id.clone() {
+                    if let Some(tab) = c.open_tabs.iter_mut().find(|t| t.server_id == sid) {
                         if let Some(text) = tab.selected_text() {
                             if let Ok(mut cb) = arboard::Clipboard::new() {
                                 let _ = cb.set_text(text);
@@ -2575,23 +2608,92 @@ impl AppController {
         }
     }
 
-    fn px_to_cell(&self, x: f32, y: f32) -> (u16, u16) {
-        let col = (((x * self.term_scale) as usize) / self.term_font.cell_w) as u16;
-        let row = (((y * self.term_scale) as usize) / self.term_font.cell_h) as u16;
+    fn px_to_cell_dims(&self, x: f32, y: f32, cols: u16, rows: u16) -> (u16, u16) {
+        let max_c = cols.saturating_sub(1);
+        let max_r = rows.saturating_sub(1);
+        let col = if self.term_px_w > 1.0 {
+            ((x.clamp(0.0, self.term_px_w - 0.01) / self.term_px_w) * cols as f32).floor() as u16
+        } else {
+            0
+        }
+        .min(max_c);
+        let row = if self.term_px_h > 1.0 {
+            ((y.clamp(0.0, self.term_px_h - 0.01) / self.term_px_h) * rows as f32).floor() as u16
+        } else {
+            0
+        }
+        .min(max_r);
         (row, col)
     }
 
-    fn handle_term_pointer_down(&mut self, x: f32, y: f32) {
+    fn px_to_cell(&self, x: f32, y: f32) -> (u16, u16) {
+        if let Some(sid) = &self.active_tab_id {
+            if let Some(tab) = self.open_tabs.iter().find(|t| &t.server_id == sid) {
+                return self.px_to_cell_dims(x, y, tab.cols, tab.rows);
+            }
+        }
+        let col = (((x.max(0.0) * self.term_scale) as usize) / self.term_font.cell_w) as u16;
+        let row = (((y.max(0.0) * self.term_scale) as usize) / self.term_font.cell_h) as u16;
+        (row, col)
+    }
+
+    fn handle_term_pointer_down(&mut self, x: f32, y: f32, shift: bool) {
+        self.term_pointer_pressed = true;
+        self.term_drag_pos = (x, y);
+        self.term_autoscroll_accum = 0.0;
         let cell = self.px_to_cell(x, y);
         if let Some(sid) = self.active_tab_id.clone() {
             let mut mouse_bytes = None;
+            let mut global_clicked = None;
+            let mut use_multi_click = false;
             if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
                 if let Some(bytes) = tab.mouse_click_bytes(cell.0, cell.1, true) {
                     mouse_bytes = Some(bytes);
                     tab.selection = None;
                 } else {
-                    tab.selection = Some((cell, cell));
-                    tab.dirty = true;
+                    let global = tab.viewport_to_global(cell.0, cell.1);
+                    global_clicked = Some(global);
+                    if shift {
+                        if let Some((start, _)) = tab.selection {
+                            tab.selection = Some((start, global));
+                            tab.dirty = true;
+                            use_multi_click = true;
+                        } else {
+                            tab.selection = Some((global, global));
+                            tab.dirty = true;
+                        }
+                    } else {
+                        let now = std::time::Instant::now();
+                        let count = match self.term_last_click {
+                            Some((t, prev_pos, prev_c))
+                                if now.duration_since(t) <= Duration::from_millis(420)
+                                    && prev_pos == global =>
+                            {
+                                if prev_c >= 3 { 1 } else { prev_c + 1 }
+                            }
+                            _ => 1,
+                        };
+                        self.term_last_click = Some((now, global, count));
+                        match count {
+                            2 => {
+                                tab.selection = Some(tab.word_bounds_at(global.0, global.1));
+                                use_multi_click = true;
+                            }
+                            3 => {
+                                tab.selection = Some(tab.line_bounds_at(global.0));
+                                use_multi_click = true;
+                            }
+                            _ => {
+                                tab.selection = Some((global, global));
+                            }
+                        }
+                        tab.dirty = true;
+                    }
+                }
+            }
+            if !use_multi_click && shift {
+                if let Some(g) = global_clicked {
+                    self.term_last_click = Some((std::time::Instant::now(), g, 1));
                 }
             }
             if let Some(bytes) = mouse_bytes {
@@ -2606,15 +2708,26 @@ impl AppController {
     }
 
     fn handle_term_pointer_move(&mut self, x: f32, y: f32) {
+        self.term_drag_pos = (x, y);
         let cell = self.px_to_cell(x, y);
         if let Some(sid) = self.active_tab_id.clone() {
             if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
                 if tab.mouse_reporting_active() {
                     return;
                 }
+                let global = tab.viewport_to_global(cell.0, cell.1);
                 if let Some((start, _)) = tab.selection {
-                    tab.selection = Some((start, cell));
-                    tab.dirty = true;
+                    if global != start {
+                        // Once the pointer drags to another cell, revert from multi-click lock
+                        if let Some((t, pos, _)) = self.term_last_click {
+                            self.term_last_click = Some((t, pos, 1));
+                        }
+                        tab.selection = Some((start, global));
+                        tab.dirty = true;
+                    } else if matches!(self.term_last_click, Some((_, _, 1))) {
+                        tab.selection = Some((start, global));
+                        tab.dirty = true;
+                    }
                 }
             }
             self.refresh_active_terminal_ui();
@@ -2622,14 +2735,18 @@ impl AppController {
     }
 
     fn handle_term_pointer_up(&mut self, x: f32, y: f32) {
+        self.term_pointer_pressed = false;
+        self.term_autoscroll_accum = 0.0;
         let cell = self.px_to_cell(x, y);
         if let Some(sid) = self.active_tab_id.clone() {
             let mut mouse_bytes = None;
+            let keep_multi_click = matches!(self.term_last_click, Some((_, _, 2 | 3)));
             if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
                 mouse_bytes = tab.mouse_click_bytes(cell.0, cell.1, false);
-                if mouse_bytes.is_none() {
+                if mouse_bytes.is_none() && !keep_multi_click {
+                    let global = tab.viewport_to_global(cell.0, cell.1);
                     if let Some((start, _)) = tab.selection {
-                        tab.selection = Some((start, cell));
+                        tab.selection = Some((start, global));
                         tab.dirty = true;
                     }
                 }
@@ -2642,6 +2759,53 @@ impl AppController {
             } else {
                 self.refresh_active_terminal_ui();
             }
+        }
+    }
+
+    fn step_term_drag_autoscroll(&mut self) {
+        if self.active_panel != "terminal" {
+            return;
+        }
+        let (x, y) = self.term_drag_pos;
+        let dir_speed = if y < 0.0 {
+            ((-y) / 22.0).clamp(0.25, 4.0)
+        } else if y > self.term_px_h {
+            -((y - self.term_px_h) / 22.0).clamp(0.25, 4.0)
+        } else {
+            self.term_autoscroll_accum = 0.0;
+            return;
+        };
+
+        self.term_autoscroll_accum += dir_speed;
+        let lines = if self.term_autoscroll_accum >= 1.0 {
+            let n = self.term_autoscroll_accum.floor() as isize;
+            self.term_autoscroll_accum -= n as f32;
+            n
+        } else if self.term_autoscroll_accum <= -1.0 {
+            let n = self.term_autoscroll_accum.ceil() as isize;
+            self.term_autoscroll_accum -= n as f32;
+            n
+        } else {
+            return;
+        };
+
+        let (row, col) = self.px_to_cell(x, y);
+        let Some(sid) = self.active_tab_id.clone() else { return };
+        let mut changed = false;
+        if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == sid) {
+            if tab.mouse_reporting_active() {
+                return;
+            }
+            tab.scroll_by(lines);
+            let global = tab.viewport_to_global(row, col);
+            if let Some((start, _)) = tab.selection {
+                tab.selection = Some((start, global));
+                tab.dirty = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.refresh_active_terminal_ui();
         }
     }
 

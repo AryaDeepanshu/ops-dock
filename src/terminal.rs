@@ -109,7 +109,7 @@ pub struct TerminalTabState {
     pub rows: u16,
     pub scroll_offset: usize,
     pub scroll_accum_y: f32,
-    pub selection: Option<((u16, u16), (u16, u16))>,
+    pub selection: Option<((usize, u16), (usize, u16))>,
     pub search_query: String,
     /// Sorted matches as (global_line_index_from_oldest_scrollback, char_col)
     pub search_matches: Vec<(usize, usize)>,
@@ -518,36 +518,137 @@ impl TerminalTabState {
         }
     }
 
-    pub fn selected_text(&self) -> Option<String> {
+    pub fn top_global_line(&self) -> usize {
+        let max_sb = self.parser.screen().scrollback_len();
+        max_sb.saturating_sub(self.scroll_offset)
+    }
+
+    pub fn viewport_to_global(&self, vp_row: u16, col: u16) -> (usize, u16) {
+        let max_row = self.rows.saturating_sub(1);
+        let r = vp_row.min(max_row) as usize;
+        let c = col.min(self.cols.saturating_sub(1));
+        (self.top_global_line() + r, c)
+    }
+
+    pub fn scroll_to_ratio(&mut self, ratio: f32) {
+        let max_sb = self.parser.screen().scrollback_len();
+        let r = ratio.clamp(0.0, 1.0);
+        let top_line = ((max_sb as f32) * r).round() as usize;
+        let next = max_sb.saturating_sub(top_line).min(max_sb);
+        if next != self.scroll_offset {
+            self.scroll_offset = next;
+            self.parser.screen_mut().set_scrollback(next);
+            self.dirty = true;
+        }
+    }
+
+    fn read_global_line(&mut self, global_line: usize) -> Vec<char> {
+        let saved_offset = self.scroll_offset;
+        let max_sb = self.parser.screen().scrollback_len();
+        let max_global = max_sb + self.rows.saturating_sub(1) as usize;
+        let target = global_line.min(max_global);
+        let offset = max_sb.saturating_sub(target);
+        self.parser.screen_mut().set_scrollback(offset);
+        let vp_r = if target > max_sb {
+            (target - max_sb) as u16
+        } else {
+            0
+        };
+        let screen = self.parser.screen();
+        let mut chars = Vec::with_capacity(self.cols as usize);
+        for c in 0..self.cols {
+            let ch = screen
+                .cell(vp_r, c)
+                .and_then(|cell| cell.contents().chars().next())
+                .unwrap_or(' ');
+            chars.push(ch);
+        }
+        self.parser.screen_mut().set_scrollback(saved_offset);
+        chars
+    }
+
+    pub fn word_bounds_at(&mut self, global_line: usize, col: u16) -> ((usize, u16), (usize, u16)) {
+        let chars = self.read_global_line(global_line);
+        if chars.is_empty() {
+            return ((global_line, 0), (global_line, 0));
+        }
+        let idx = (col as usize).min(chars.len() - 1);
+        let is_ws = chars[idx].is_whitespace();
+        let mut start = idx;
+        while start > 0 && chars[start - 1].is_whitespace() == is_ws {
+            start -= 1;
+        }
+        let mut end = idx;
+        while end + 1 < chars.len() && chars[end + 1].is_whitespace() == is_ws {
+            end += 1;
+        }
+        // Trim trailing whitespace run back to the last character if selecting blank padding
+        if is_ws {
+            return ((global_line, start as u16), (global_line, end as u16));
+        }
+        ((global_line, start as u16), (global_line, end as u16))
+    }
+
+    pub fn line_bounds_at(&self, global_line: usize) -> ((usize, u16), (usize, u16)) {
+        let max_c = self.cols.saturating_sub(1);
+        ((global_line, 0), (global_line, max_c))
+    }
+
+    pub fn selected_text(&mut self) -> Option<String> {
         let (a, b) = self.selection?;
         let (start, end) = if a <= b { (a, b) } else { (b, a) };
         if start == end {
             return None;
         }
-        let screen = self.parser.screen();
-        let max_row = self.rows.saturating_sub(1);
-        let r_start = start.0.min(max_row);
-        let r_end = end.0.min(max_row);
+
+        let saved_offset = self.scroll_offset;
+        let max_sb = self.parser.screen().scrollback_len();
+        let max_global = max_sb + self.rows.saturating_sub(1) as usize;
+        let r_start = start.0.min(max_global);
+        let r_end = end.0.min(max_global);
+        let max_col = self.cols.saturating_sub(1);
+
         let mut out = String::new();
-        for r in r_start..=r_end {
-            let c_start = if r == start.0 { start.1 } else { 0 };
-            let c_end = if r == end.0 { end.1 } else { self.cols.saturating_sub(1) };
-            let mut line = String::new();
-            for c in c_start..=c_end {
-                if let Some(cell) = screen.cell(r, c) {
-                    let s = cell.contents();
-                    if s.is_empty() {
-                        line.push(' ');
-                    } else {
-                        line.push_str(s);
+        let mut cur = r_start;
+        while cur <= r_end {
+            let offset = max_sb.saturating_sub(cur);
+            self.parser.screen_mut().set_scrollback(offset);
+            let vp_row_start = if cur > max_sb { cur - max_sb } else { 0 };
+            let screen = self.parser.screen();
+            let mut progressed = false;
+            for vp_r in vp_row_start..(self.rows as usize) {
+                if cur > r_end {
+                    break;
+                }
+                let c_start = if cur == r_start { start.1.min(max_col) } else { 0 };
+                let c_end = if cur == r_end { end.1.min(max_col) } else { max_col };
+                let mut line = String::new();
+                if c_start <= c_end {
+                    for c in c_start..=c_end {
+                        if let Some(cell) = screen.cell(vp_r as u16, c) {
+                            let s = cell.contents();
+                            if s.is_empty() {
+                                line.push(' ');
+                            } else {
+                                line.push_str(s);
+                            }
+                        }
                     }
                 }
+                out.push_str(line.trim_end());
+                if cur < r_end {
+                    out.push('\n');
+                }
+                cur += 1;
+                progressed = true;
             }
-            out.push_str(line.trim_end());
-            if r < r_end {
-                out.push('\n');
+            if !progressed {
+                break;
             }
         }
+
+        self.parser.screen_mut().set_scrollback(saved_offset);
+
         if out.is_empty() {
             None
         } else {
@@ -636,7 +737,7 @@ impl TerminalTabState {
                 }
 
                 if let Some((s, e)) = sel_norm {
-                    let pos = (r as u16, c as u16);
+                    let pos = (global_r, c as u16);
                     if pos >= s && pos <= e {
                         bg = select_bg;
                     }
@@ -1152,5 +1253,40 @@ mod tests {
         assert_eq!(tab.scroll_input_bytes(-1, 4, 9), Some(b"\x1b[<65;10;5M".to_vec()));
         assert_eq!(tab.mouse_click_bytes(4, 9, true), Some(b"\x1b[<0;10;5M".to_vec()));
         assert_eq!(tab.mouse_click_bytes(4, 9, false), Some(b"\x1b[<0;10;5m".to_vec()));
+    }
+
+    #[test]
+    fn selection_spans_scrollback_and_survives_scrolling() {
+        let mut font = TerminalFont::load(24.0);
+        let mut tab = TerminalTabState::new("srv-1".into(), "Test".into());
+
+        for idx in 1..=200 {
+            tab.process_bytes(format!("log-row-{idx:04} alpha-token-end\r\n").as_bytes());
+        }
+
+        // Scroll back near the top, start selection on row 10, then scroll down to bottom
+        // and extend selection into the live viewport — full 190+ line span must be copied.
+        let max_sb = tab.scrollback_len();
+        tab.scroll_by(max_sb as isize);
+        let start = tab.viewport_to_global(5, 0);
+
+        tab.jump_to_bottom();
+        let end = tab.viewport_to_global(20, 18);
+        tab.selection = Some((start, end));
+
+        // Scroll back up to middle: selection stays intact & copies lines far outside viewport
+        tab.scroll_by(50);
+        let copied = tab.selected_text().expect("expected multi-page copied text");
+        assert!(copied.contains("log-row-0010"));
+        assert!(copied.contains("log-row-0150"));
+        assert!(copied.contains("log-row-019"));
+        assert_eq!(tab.scroll_offset, 50);
+
+        // Word & line helpers work across scrollback lines
+        let word = tab.word_bounds_at(start.0, 14);
+        tab.selection = Some(word);
+        assert_eq!(tab.selected_text().as_deref(), Some("alpha-token-end"));
+
+        let _img = tab.render_image(&mut font);
     }
 }

@@ -359,10 +359,11 @@ export component AppWindow inherits Window {
     in property <float> term-scroll-thumb-h: 1.0;
     callback term-resized(float, float);
     callback term-key-pressed(KeyEvent);
-    callback term-pointer-down(float, float);
+    callback term-pointer-down(float, float, bool);
     callback term-pointer-move(float, float);
     callback term-pointer-up(float, float);
     callback term-scroll(float, float, float);
+    callback term-scroll-to(float);
     callback term-jump-bottom();
     callback term-save-log();
     callback term-clear();
@@ -1471,10 +1472,10 @@ export component AppWindow inherits Window {
                         clip: true;
 
                         changed width => {
-                            root.term-resized((self.width - 10px) / 1px, self.height / 1px);
+                            root.term-resized((self.width - 12px) / 1px, self.height / 1px);
                         }
                         changed height => {
-                            root.term-resized((self.width - 10px) / 1px, self.height / 1px);
+                            root.term-resized((self.width - 12px) / 1px, self.height / 1px);
                         }
 
                         HorizontalLayout {
@@ -1499,7 +1500,7 @@ export component AppWindow inherits Window {
                                     pointer-event(ev) => {
                                         if ev.kind == PointerEventKind.down {
                                             term-focus.focus();
-                                            root.term-pointer-down(self.mouse-x / 1px, self.mouse-y / 1px);
+                                            root.term-pointer-down(self.mouse-x / 1px, self.mouse-y / 1px, ev.modifiers.shift);
                                         } else if ev.kind == PointerEventKind.up {
                                             root.term-pointer-up(self.mouse-x / 1px, self.mouse-y / 1px);
                                         }
@@ -1523,17 +1524,30 @@ export component AppWindow inherits Window {
                                 }
                             }
 
-                            // Scrollbar Track
+                            // Scrollbar Track (clickable & draggable)
                             Rectangle {
-                                width: 10px;
+                                width: 12px;
                                 background: #0f1522;
+                                sb-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    pointer-event(ev) => {
+                                        if ev.kind == PointerEventKind.down && self.height > 1px {
+                                            root.term-scroll-to(clamp(self.mouse-y / self.height, 0.0, 1.0));
+                                        }
+                                    }
+                                    moved => {
+                                        if self.pressed && self.height > 1px {
+                                            root.term-scroll-to(clamp(self.mouse-y / self.height, 0.0, 1.0));
+                                        }
+                                    }
+                                }
                                 Rectangle {
                                     x: 2px;
-                                    width: 6px;
-                                    border-radius: 3px;
+                                    width: 8px;
+                                    border-radius: 4px;
                                     y: parent.height * root.term-scroll-thumb-y;
                                     height: max(18px, parent.height * root.term-scroll-thumb-h);
-                                    background: term-is-scrolled ? #3b82f6 : #334155;
+                                    background: term-is-scrolled || sb-ta.has-hover ? #3b82f6 : #334155;
                                 }
                             }
                         }
