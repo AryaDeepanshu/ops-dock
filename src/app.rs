@@ -14,8 +14,8 @@ use uuid::Uuid;
 use crate::db::VaultDb;
 use crate::importer::{default_migration_file, import_electron_dump, ImportSummary};
 use crate::models::{
-    AuthType, CommandItem, ExecContext, FileEntry, MappingStep, Project, Server, ServerInput,
-    SftpMapping, TransferProgress,
+    parse_ssh_command, AuthType, CommandItem, ExecContext, FileEntry, MappingStep, Project,
+    Server, ServerInput, SftpMapping, TransferProgress,
 };
 use crate::sftp::{exec_local_script, join_posix, list_local_dir, parent_posix, SftpManager};
 use crate::ssh::{HostKeyPrompt, PromptHostKeyFn, SshEvent, SshManager};
@@ -372,6 +372,7 @@ pub struct AppController {
     pending_prompt: Option<PendingPrompt>,
     pending_hostkey_tx: Option<oneshot::Sender<bool>>,
     latest_update: Option<UpdateReleaseInfo>,
+    last_auto_label: Option<String>,
 }
 
 impl AppController {
@@ -454,6 +455,7 @@ impl AppController {
             pending_prompt: None,
             pending_hostkey_tx: None,
             latest_update: None,
+            last_auto_label: None,
         }));
 
         // Background startup check against GitHub Releases (non-blocking, silent if offline)
@@ -836,6 +838,60 @@ impl AppController {
         }
 
         // ── Server Modal ──
+        {
+            let ctrl = ctrl.clone();
+            ui.on_sf_ssh_command_edited(move |raw| {
+                let mut c = ctrl.borrow_mut();
+                let Some(win) = c.ui.upgrade() else { return };
+                if raw.trim().is_empty() {
+                    win.set_sf_ssh_hint("".into());
+                    return;
+                }
+                if let Some(parsed) = parse_ssh_command(&raw) {
+                    let cur_label = win.get_sf_label().to_string();
+                    if !win.get_server_form_is_edit()
+                        && (cur_label.trim().is_empty()
+                            || c.last_auto_label.as_deref() == Some(cur_label.as_str()))
+                    {
+                        win.set_sf_label(parsed.suggested_label.clone().into());
+                        c.last_auto_label = Some(parsed.suggested_label.clone());
+                    }
+                    win.set_sf_host(parsed.host.clone().into());
+                    win.set_sf_port(parsed.port.to_string().into());
+                    if !parsed.username.is_empty() {
+                        win.set_sf_username(parsed.username.clone().into());
+                    }
+                    match parsed.auth_type {
+                        AuthType::Key => {
+                            win.set_sf_auth_idx(1);
+                            if let Some(kp) = &parsed.key_path {
+                                win.set_sf_secret(kp.clone().into());
+                            }
+                        }
+                        AuthType::Password => {
+                            win.set_sf_auth_idx(0);
+                            if let Some(pw) = &parsed.password {
+                                win.set_sf_secret(pw.clone().into());
+                            } else {
+                                win.set_sf_secret("".into());
+                            }
+                        }
+                    }
+                    let auth_desc = match parsed.auth_type {
+                        AuthType::Key => "Private Key (.pem)",
+                        AuthType::Password => "Password auth",
+                    };
+                    let target = if parsed.username.is_empty() {
+                        format!("{}:{}", parsed.host, parsed.port)
+                    } else {
+                        format!("{}@{}:{}", parsed.username, parsed.host, parsed.port)
+                    };
+                    win.set_sf_ssh_hint(format!("Detected: {auth_desc} • {target}").into());
+                } else {
+                    win.set_sf_ssh_hint("Enter e.g. ssh -i ~/.ssh/key.pem -p 22 user@host".into());
+                }
+            });
+        }
         {
             let ctrl = ctrl.clone();
             ui.on_sf_browse_key(move || {
@@ -2417,6 +2473,9 @@ impl AppController {
         }
         win.set_sf_project_names(ModelRc::new(VecModel::from(p_names)));
         win.set_sf_error("".into());
+        win.set_sf_ssh_command("".into());
+        win.set_sf_ssh_hint("".into());
+        self.last_auto_label = None;
         win.set_sf_saving(false);
 
         if let Some(id) = server_id {
@@ -2578,12 +2637,17 @@ impl AppController {
                 }
             }
             SshEvent::Closed { server_id } => {
-                if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == server_id) {
-                    if tab.conn_state == TermConnState::Connected {
-                        tab.conn_state = TermConnState::Failed;
-                        tab.status_message = "Disconnected".to_string();
-                        tab.process_bytes(b"\r\n\x1b[33mSession closed by remote host.\x1b[0m\r\n");
-                    }
+                let should_close = self
+                    .open_tabs
+                    .iter()
+                    .find(|t| t.server_id == server_id)
+                    .is_some_and(|t| t.conn_state == TermConnState::Connected);
+                if should_close {
+                    self.close_tab(&server_id);
+                } else if let Some(tab) = self.open_tabs.iter_mut().find(|t| t.server_id == server_id) {
+                    tab.conn_state = TermConnState::Failed;
+                    tab.status_message = "Disconnected".to_string();
+                    tab.process_bytes(b"\r\n\x1b[33mSession closed by remote host.\x1b[0m\r\n");
                 }
             }
         }

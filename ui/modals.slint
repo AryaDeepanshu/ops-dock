@@ -3,6 +3,8 @@ import { ActionButton, ToolBtn } from "components.slint";
 
 export component ServerFormModal inherits Rectangle {
     in property <bool> is-edit: false;
+    in-out property <string> ssh-command;
+    in property <string> ssh-hint;
     in-out property <string> label;
     in-out property <string> host;
     in-out property <string> port: "22";
@@ -14,6 +16,7 @@ export component ServerFormModal inherits Rectangle {
     in-out property <string> error-msg;
     in property <bool> saving: false;
 
+    callback ssh-command-edited(string);
     callback browse-key();
     callback save();
     callback cancel();
@@ -22,16 +25,17 @@ export component ServerFormModal inherits Rectangle {
     TouchArea { }
 
     Rectangle {
-        width: 430px;
-        height: is-edit ? 536px : 514px;
+        width: min(parent.width - 24px, 440px);
+        height: min(parent.height - 24px, is-edit ? 580px : 610px);
         background: #151d2e;
         border-radius: 12px;
         border-width: 1px;
         border-color: #2b3952;
+        clip: true;
 
         VerticalLayout {
-            padding: 22px;
-            spacing: 11px;
+            padding: 20px;
+            spacing: 10px;
 
             HorizontalLayout {
                 spacing: 8px;
@@ -56,114 +60,139 @@ export component ServerFormModal inherits Rectangle {
                 }
             }
 
-            VerticalLayout {
-                spacing: 4px;
-                Text { text: "Label"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                LineEdit {
-                    text <=> root.label;
-                    placeholder-text: "My Production Server";
-                    font-size: 12px;
-                }
-            }
-
-            VerticalLayout {
-                spacing: 4px;
-                Text { text: "Host"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                LineEdit {
-                    text <=> root.host;
-                    placeholder-text: "192.168.1.1";
-                    font-size: 12px;
-                }
-            }
-
-            HorizontalLayout {
-                spacing: 10px;
+            ScrollView {
+                vertical-stretch: 1;
                 VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 4px;
-                    Text { text: "Port"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                    LineEdit {
-                        text <=> root.port;
-                        placeholder-text: "22";
-                        font-size: 12px;
+                    spacing: 10px;
+                    padding-right: 4px;
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Paste SSH Command (auto-fill)"; color: #93c5fd; font-size: 11px; font-weight: 600; }
+                        LineEdit {
+                            text <=> root.ssh-command;
+                            placeholder-text: "ssh -i ~/.ssh/key.pem -p 2222 ubuntu@host";
+                            font-size: 12px;
+                            edited(t) => { root.ssh-command-edited(t); }
+                        }
+                        if ssh-hint != "": Text {
+                            text: root.ssh-hint;
+                            color: #4ade80;
+                            font-size: 10px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: #243044; }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Label"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                        LineEdit {
+                            text <=> root.label;
+                            placeholder-text: "My Production Server";
+                            font-size: 12px;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Host"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                        LineEdit {
+                            text <=> root.host;
+                            placeholder-text: "192.168.1.1";
+                            font-size: 12px;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+                            Text { text: "Port"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                            LineEdit {
+                                text <=> root.port;
+                                placeholder-text: "22";
+                                font-size: 12px;
+                            }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 2;
+                            spacing: 4px;
+                            Text { text: "Username"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                            LineEdit {
+                                text <=> root.username;
+                                placeholder-text: "ubuntu";
+                                font-size: 12px;
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Project"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                        ComboBox {
+                            model: root.project-names;
+                            current-index <=> root.selected-project-idx;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Auth Type"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                        ComboBox {
+                            model: ["Password", "Private Key Path"];
+                            current-index <=> root.auth-type-idx;
+                        }
+                    }
+
+                    if auth-type-idx == 0: VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Password"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                        LineEdit {
+                            text <=> root.secret;
+                            input-type: InputType.password;
+                            placeholder-text: "••••••••";
+                            font-size: 12px;
+                        }
+                    }
+
+                    if auth-type-idx == 1: VerticalLayout {
+                        spacing: 4px;
+                        Text { text: "Private Key File"; color: #94a3b8; font-size: 11px; font-weight: 500; }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            LineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.secret;
+                                placeholder-text: "/Users/you/.ssh/id_ed25519";
+                                font-size: 12px;
+                            }
+                            ToolBtn {
+                                height: 30px;
+                                has-icon: true;
+                                icon: @image-url("icons/folder.svg");
+                                label: "Browse";
+                                clicked => { root.browse-key(); }
+                            }
+                        }
+                    }
+
+                    if is-edit: Text {
+                        text: "Leave secret empty to keep existing credentials.";
+                        color: #64748b;
+                        font-size: 11px;
+                    }
+
+                    if error-msg != "": Text {
+                        text: root.error-msg;
+                        color: #fca5a5;
+                        font-size: 11px;
+                        wrap: word-wrap;
                     }
                 }
-                VerticalLayout {
-                    horizontal-stretch: 2;
-                    spacing: 4px;
-                    Text { text: "Username"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                    LineEdit {
-                        text <=> root.username;
-                        placeholder-text: "ubuntu";
-                        font-size: 12px;
-                    }
-                }
             }
-
-            VerticalLayout {
-                spacing: 4px;
-                Text { text: "Project"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                ComboBox {
-                    model: root.project-names;
-                    current-index <=> root.selected-project-idx;
-                }
-            }
-
-            VerticalLayout {
-                spacing: 4px;
-                Text { text: "Auth Type"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                ComboBox {
-                    model: ["Password", "Private Key Path"];
-                    current-index <=> root.auth-type-idx;
-                }
-            }
-
-            if auth-type-idx == 0: VerticalLayout {
-                spacing: 4px;
-                Text { text: "Password"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                LineEdit {
-                    text <=> root.secret;
-                    input-type: InputType.password;
-                    placeholder-text: "••••••••";
-                    font-size: 12px;
-                }
-            }
-
-            if auth-type-idx == 1: VerticalLayout {
-                spacing: 4px;
-                Text { text: "Private Key File"; color: #94a3b8; font-size: 11px; font-weight: 500; }
-                HorizontalLayout {
-                    spacing: 6px;
-                    LineEdit {
-                        horizontal-stretch: 1;
-                        text <=> root.secret;
-                        placeholder-text: "/Users/you/.ssh/id_ed25519";
-                        font-size: 12px;
-                    }
-                    ToolBtn {
-                        height: 30px;
-                        has-icon: true;
-                        icon: @image-url("icons/folder.svg");
-                        label: "Browse";
-                        clicked => { root.browse-key(); }
-                    }
-                }
-            }
-
-            if is-edit: Text {
-                text: "Leave secret empty to keep existing credentials.";
-                color: #64748b;
-                font-size: 11px;
-            }
-
-            if error-msg != "": Text {
-                text: root.error-msg;
-                color: #fca5a5;
-                font-size: 11px;
-                wrap: word-wrap;
-            }
-
-            Rectangle { vertical-stretch: 1; }
 
             HorizontalLayout {
                 spacing: 8px;

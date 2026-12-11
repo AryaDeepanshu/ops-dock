@@ -291,8 +291,8 @@ component FilePane inherits Rectangle {
 export component AppWindow inherits Window {
     title: "OpsDock";
     icon: @image-url("icons/app-logo.png");
-    min-width: 1040px;
-    min-height: 660px;
+    min-width: 480px;
+    min-height: 340px;
     preferred-width: 1360px;
     preferred-height: 840px;
     background: #0b0f17;
@@ -482,6 +482,8 @@ export component AppWindow inherits Window {
     // ── Modals ──
     in-out property <bool> show-server-modal: false;
     in-out property <bool> server-form-is-edit: false;
+    in-out property <string> sf-ssh-command;
+    in property <string> sf-ssh-hint;
     in-out property <string> sf-label;
     in-out property <string> sf-host;
     in-out property <string> sf-port: "22";
@@ -492,6 +494,7 @@ export component AppWindow inherits Window {
     in-out property <string> sf-secret;
     in-out property <string> sf-error;
     in-out property <bool> sf-saving: false;
+    callback sf-ssh-command-edited(string);
     callback sf-browse-key();
     callback sf-save();
     callback sf-cancel();
@@ -1114,26 +1117,41 @@ export component AppWindow inherits Window {
         Rectangle { width: 1px; background: #243044; }
 
         // ── CENTER MAIN AREA ──
-        VerticalLayout {
+        Rectangle {
             horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
 
             // Open Connection Tabs Bar
             Rectangle {
                 height: 38px;
+                min-width: 0px;
                 background: #111827;
+                clip: true;
                 HorizontalLayout {
                     if open-tabs.length == 0: Rectangle {
-                        width: 340px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        clip: true;
                         Text {
                             x: 16px;
+                            width: parent.width - 24px;
                             text: "Select a server from the sidebar to connect";
                             color: #64748b;
                             font-size: 12px;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
                     for tab in open-tabs: Rectangle {
-                        width: 170px;
+                        max-width: 170px;
+                        min-width: 60px;
+                        horizontal-stretch: 1;
+                        clip: true;
                         background: active-tab-id == tab.server_id ? #0b0f17 : (tab-ta.has-hover ? #151d2e : transparent);
                         tab-ta := TouchArea {
                             mouse-cursor: pointer;
@@ -1215,12 +1233,16 @@ export component AppWindow inherits Window {
             // Content + Right Playbook
             HorizontalLayout {
                 vertical-stretch: 1;
+                min-width: 0px;
 
                 // Empty state
                 if active-tab-id == "": Rectangle {
                     horizontal-stretch: 1;
+                    min-width: 0px;
+                    clip: true;
                     background: #0b0f17;
                     VerticalLayout {
+                        padding: 20px;
                         alignment: center;
                         spacing: 12px;
                         HorizontalLayout {
@@ -1238,12 +1260,14 @@ export component AppWindow inherits Window {
                             font-size: 15px;
                             font-weight: 600;
                             horizontal-alignment: center;
+                            wrap: word-wrap;
                         }
                         Text {
                             text: "Choose a server from the left sidebar to open an SSH terminal or SFTP workspace.";
                             color: #64748b;
                             font-size: 12px;
                             horizontal-alignment: center;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -1251,11 +1275,14 @@ export component AppWindow inherits Window {
                 // ── TERMINAL PANEL ──
                 if active-tab-id != "" && active-panel == "terminal": VerticalLayout {
                     horizontal-stretch: 1;
+                    min-width: 0px;
 
                     // Terminal toolbar
                     Rectangle {
                         height: 38px;
+                        min-width: 0px;
                         background: #111827;
+                        clip: true;
                         HorizontalLayout {
                             padding-left: 12px;
                             padding-right: 10px;
@@ -1557,6 +1584,8 @@ export component AppWindow inherits Window {
                 // ── SFTP PANEL ──
                 if active-tab-id != "" && active-panel == "sftp": Rectangle {
                     horizontal-stretch: 1;
+                    min-width: 0px;
+                    clip: true;
                     background: #0b0f17;
 
                     if sftp-status == 0: Text {
@@ -2056,6 +2085,7 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        }
     }
     }
 
@@ -2099,6 +2129,8 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
         is-edit: root.server-form-is-edit;
+        ssh-command <=> root.sf-ssh-command;
+        ssh-hint: root.sf-ssh-hint;
         label <=> root.sf-label;
         host <=> root.sf-host;
         port <=> root.sf-port;
@@ -2109,6 +2141,7 @@ export component AppWindow inherits Window {
         secret <=> root.sf-secret;
         error-msg <=> root.sf-error;
         saving: root.sf-saving;
+        ssh-command-edited(t) => { root.sf-ssh-command-edited(t); }
         browse-key => { root.sf-browse-key(); }
         save => { root.sf-save(); }
         cancel => { root.sf-cancel(); }
