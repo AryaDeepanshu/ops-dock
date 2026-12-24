@@ -118,32 +118,101 @@ impl SftpManager {
         Ok(sftp)
     }
 
-    pub async fn list_remote(&self, server_id: &str, remote_path: &str) -> Result<Vec<FileEntry>, String> {
-        let sftp = self.open_session(server_id).await?;
-        Self::list_remote_with(&sftp, remote_path).await
+    pub async fn reconnect(&self, server_id: &str) -> Result<String, String> {
+        self.disconnect(server_id).await;
+        self.connect(server_id).await
     }
 
-    async fn list_remote_with(sftp: &SftpSession, remote_path: &str) -> Result<Vec<FileEntry>, String> {
-        let read_dir = sftp
-            .read_dir(remote_path)
-            .await
-            .map_err(|e| format!("Failed to list '{remote_path}': {e}"))?;
+    pub async fn list_remote(&self, server_id: &str, remote_path: &str) -> Result<Vec<FileEntry>, String> {
+        let sftp = self.open_session(server_id).await?;
+        match Self::list_remote_with(&sftp, remote_path).await {
+            Ok(entries) => Ok(entries),
+            Err(first_err) if is_recoverable_sftp_error(&first_err) => {
+                // Evict stale/closed cached SFTP sessions and retry once cleanly.
+                self.disconnect(server_id).await;
+                let fresh = self.open_session(server_id).await?;
+                Self::list_remote_with(&fresh, remote_path).await
+            }
+            Err(err) => Err(err),
+        }
+    }
 
-        let mut entries: Vec<FileEntry> = read_dir
+    async fn read_dir_resolved(sftp: &SftpSession, path: &str) -> Result<Vec<FileEntry>, String> {
+        let read_dir = sftp
+            .read_dir(path)
+            .await
+            .map_err(|e| format!("Failed to list '{path}': {e}"))?;
+
+        let mut raw_entries: Vec<(FileEntry, bool)> = read_dir
             .filter(|e| {
                 let name = e.file_name();
                 name != "." && name != ".."
             })
             .map(|e| {
                 let meta = e.metadata();
-                FileEntry {
-                    name: e.file_name(),
-                    is_dir: meta.is_dir(),
-                    size: meta.size.unwrap_or(0),
-                    mtime: meta.mtime.unwrap_or(0) as i64,
-                }
+                // SFTP READDIR returns lstat attributes, so symlinks report FileMode::LNK
+                // rather than FileMode::DIR; also handle servers that omit permissions.
+                let needs_stat = meta.is_symlink() || meta.permissions.is_none();
+                (
+                    FileEntry {
+                        name: e.file_name(),
+                        is_dir: meta.is_dir(),
+                        size: meta.size.unwrap_or(0),
+                        mtime: meta.mtime.unwrap_or(0) as i64,
+                    },
+                    needs_stat,
+                )
             })
             .collect();
+
+        for (entry, needs_stat) in &mut raw_entries {
+            if *needs_stat {
+                let child_path = join_posix(path, &entry.name);
+                if let Ok(target) = sftp.metadata(&child_path).await {
+                    entry.is_dir = target.is_dir();
+                    if let Some(size) = target.size {
+                        entry.size = size;
+                    }
+                    if let Some(mtime) = target.mtime {
+                        entry.mtime = mtime as i64;
+                    }
+                }
+            }
+        }
+
+        Ok(raw_entries.into_iter().map(|(entry, _)| entry).collect())
+    }
+
+    async fn list_remote_with(sftp: &SftpSession, remote_path: &str) -> Result<Vec<FileEntry>, String> {
+        let norm = normalize_posix_path(remote_path);
+        let mut entries: Vec<FileEntry> = match Self::read_dir_resolved(sftp, &norm).await {
+            Ok(list) if list.is_empty() && norm != "/" => {
+                if let Ok(canon) = sftp.canonicalize(&norm).await {
+                    let canon_norm = normalize_posix_path(&canon);
+                    if canon_norm != norm {
+                        Self::read_dir_resolved(sftp, &canon_norm).await.unwrap_or(list)
+                    } else {
+                        list
+                    }
+                } else {
+                    list
+                }
+            }
+            Ok(list) => list,
+            Err(err) if norm != "/" => {
+                if let Ok(canon) = sftp.canonicalize(&norm).await {
+                    let canon_norm = normalize_posix_path(&canon);
+                    if canon_norm != norm {
+                        Self::read_dir_resolved(sftp, &canon_norm).await?
+                    } else {
+                        return Err(err);
+                    }
+                } else {
+                    return Err(err);
+                }
+            }
+            Err(err) => return Err(err),
+        };
 
         entries.sort_by(|a, b| match (a.is_dir, b.is_dir) {
             (true, false) => std::cmp::Ordering::Less,
@@ -625,4 +694,95 @@ pub async fn exec_local_script(cwd: &str, script: &str) -> Result<(String, Strin
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     let exit_code = output.status.code().unwrap_or(1);
     Ok((stdout, stderr, exit_code))
+}
+
+pub fn normalize_posix_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed == "/" {
+        return "/".to_string();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            s => parts.push(s),
+        }
+    }
+    if trimmed.starts_with('/') {
+        if parts.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{}", parts.join("/"))
+        }
+    } else if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
+fn is_recoverable_sftp_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("no such file")
+        || lower.contains("permission denied")
+        || lower.contains("not a directory")
+    {
+        return false;
+    }
+    lower.contains("timeout")
+        || lower.contains("timed out")
+        || lower.contains("eof")
+        || lower.contains("closed")
+        || lower.contains("dropped")
+        || lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("unexpected")
+        || lower.contains("io error")
+        || lower.contains("channel")
+        || lower.contains("ssh")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_posix_path() {
+        assert_eq!(normalize_posix_path(""), "/");
+        assert_eq!(normalize_posix_path("/"), "/");
+        assert_eq!(normalize_posix_path("///"), "/");
+        assert_eq!(normalize_posix_path("/var/www/html/"), "/var/www/html");
+        assert_eq!(normalize_posix_path("/var//www/./html"), "/var/www/html");
+        assert_eq!(normalize_posix_path("/var/www/html/.."), "/var/www");
+        assert_eq!(normalize_posix_path("var/www/html/"), "var/www/html");
+        assert_eq!(normalize_posix_path("."), ".");
+    }
+
+    #[test]
+    fn test_is_recoverable_sftp_error() {
+        assert!(!is_recoverable_sftp_error(
+            "Failed to list '/var/www/html': Permission denied"
+        ));
+        assert!(!is_recoverable_sftp_error(
+            "Failed to list '/var/www/missing': No such file or directory"
+        ));
+        assert!(!is_recoverable_sftp_error(
+            "Failed to list '/etc/hosts': Not a directory"
+        ));
+        assert!(is_recoverable_sftp_error(
+            "Failed to list '/var/www/html': Unexpected EOF"
+        ));
+        assert!(is_recoverable_sftp_error(
+            "Failed to list '/var/www/html': Request timed out (Timeout)"
+        ));
+        assert!(is_recoverable_sftp_error(
+            "Failed to list '/var/www/html': UnexpectedBehavior(\"sender dropped\")"
+        ));
+        assert!(is_recoverable_sftp_error(
+            "Failed to list '/var/www': SSH channel closed"
+        ));
+    }
 }

@@ -17,7 +17,9 @@ use crate::models::{
     parse_ssh_command, AuthType, CommandItem, ExecContext, FileEntry, MappingStep, Project,
     Server, ServerInput, SftpMapping, TransferProgress,
 };
-use crate::sftp::{exec_local_script, join_posix, list_local_dir, parent_posix, SftpManager};
+use crate::sftp::{
+    exec_local_script, join_posix, list_local_dir, normalize_posix_path, parent_posix, SftpManager,
+};
 use crate::ssh::{HostKeyPrompt, PromptHostKeyFn, SshEvent, SshManager};
 use crate::terminal::{key_event_to_bytes, TermConnState, TerminalFont, TerminalTabState};
 use crate::updater::{
@@ -1668,8 +1670,7 @@ impl AppController {
             ui.on_sftp_retry(move || {
                 let mut c = ctrl.borrow_mut();
                 if let Some(sid) = c.active_tab_id.clone() {
-                    c.sftp_tabs.remove(&sid);
-                    c.ensure_sftp_connected(&sid);
+                    c.reconnect_sftp(&sid);
                     c.sync_sftp_ui();
                 }
             });
@@ -2536,7 +2537,7 @@ impl AppController {
         self.sync_tabs_ui();
         self.reload_commands(&server_id);
         if self.active_panel == "sftp" {
-            self.ensure_sftp_connected(&server_id);
+            self.ensure_or_refresh_sftp(&server_id);
             self.sync_sftp_ui();
         } else if let Some(win) = self.ui.upgrade() {
             win.set_term_focus_tick(win.get_term_focus_tick() + 1);
@@ -2597,7 +2598,7 @@ impl AppController {
         }
         if panel == "sftp" {
             if let Some(sid) = self.active_tab_id.clone() {
-                self.ensure_sftp_connected(&sid);
+                self.ensure_or_refresh_sftp(&sid);
                 self.sync_sftp_ui();
             }
         } else {
@@ -3122,15 +3123,19 @@ impl AppController {
             }
             AsyncEvent::RemoteListed { server_id, path, result } => {
                 if let Some(st) = self.sftp_tabs.get_mut(&server_id) {
-                    if st.remote_path == path {
+                    if normalize_posix_path(&st.remote_path) == normalize_posix_path(&path) {
                         st.remote_loading = false;
                         match result {
                             Ok(entries) => {
+                                st.remote_selected
+                                    .retain(|name| entries.iter().any(|e| &e.name == name));
                                 st.remote_all = entries;
                                 st.remote_error.clear();
                             }
                             Err(e) => {
                                 st.remote_all.clear();
+                                st.remote_selected.clear();
+                                st.push_log(format!("⚠ {e}"));
                                 st.remote_error = e;
                             }
                         }
@@ -3303,6 +3308,80 @@ impl AppController {
                 result,
             });
         });
+    }
+
+    fn reconnect_sftp(&mut self, server_id: &str) {
+        self.sftp_tabs.remove(server_id);
+        let mut st = SftpTabState::new();
+        st.mappings = self.db.list_sftp_mappings(server_id).unwrap_or_default();
+        self.sftp_tabs.insert(server_id.to_string(), st);
+
+        let sftp = self.sftp.clone();
+        let sid = server_id.to_string();
+        let tx = self.async_tx.clone();
+        self.rt.spawn(async move {
+            let result = sftp.reconnect(&sid).await;
+            let _ = tx.send(AsyncEvent::SftpConnected {
+                server_id: sid,
+                result,
+            });
+        });
+    }
+
+    fn ensure_or_refresh_sftp(&mut self, server_id: &str) {
+        if !self.sftp_tabs.contains_key(server_id) {
+            self.ensure_sftp_connected(server_id);
+            return;
+        }
+        let (remote_path, local_path) = {
+            let Some(st) = self.sftp_tabs.get_mut(server_id) else {
+                return;
+            };
+            if st.status != 1 {
+                return;
+            }
+            let r = if !st.remote_loading {
+                st.remote_loading = true;
+                st.remote_error.clear();
+                Some(st.remote_path.clone())
+            } else {
+                None
+            };
+            let l = if !st.local_loading {
+                st.local_loading = true;
+                st.local_error.clear();
+                Some(st.local_path.clone())
+            } else {
+                None
+            };
+            (r, l)
+        };
+
+        if let Some(path) = remote_path {
+            let sftp = self.sftp.clone();
+            let sid = server_id.to_string();
+            let tx = self.async_tx.clone();
+            self.rt.spawn(async move {
+                let result = sftp.list_remote(&sid, &path).await;
+                let _ = tx.send(AsyncEvent::RemoteListed {
+                    server_id: sid,
+                    path,
+                    result,
+                });
+            });
+        }
+        if let Some(path) = local_path {
+            let sid = server_id.to_string();
+            let tx = self.async_tx.clone();
+            self.rt.spawn(async move {
+                let result = list_local_dir(&path).await;
+                let _ = tx.send(AsyncEvent::LocalListed {
+                    server_id: sid,
+                    path,
+                    result,
+                });
+            });
+        }
     }
 
     fn navigate_local(&mut self, server_id: &str, path: String) {
